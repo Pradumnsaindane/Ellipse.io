@@ -1,0 +1,118 @@
+import { ArrowRight, LockKeyhole, Mail } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { toast } from 'sonner'
+import { AuthLayout } from '@/components/layout/AuthLayout'
+import { Button } from '@/components/ui/Button'
+import { Field, Input } from '@/components/ui/Input'
+import { usePageTitle } from '@/hooks/usePageTitle'
+import { useAuth } from '@/lib/auth-context'
+
+export default function LoginPage() {
+  usePageTitle('Log in')
+  const { login } = useAuth()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const next = params.get('next') || '/dashboard'
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    setSubmitting(true)
+    setError(null)
+    try {
+      const user = await login(email, password)
+      toast.success(`Welcome back, ${user.name.split(' ')[0]}.`)
+      navigate(next, { replace: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign in.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const useDemo = () => {
+    setEmail('maya@ellipse.dev')
+    setPassword('Password123!')
+    setError(null)
+  }
+
+  return (
+    <AuthLayout
+      title="Welcome back"
+      subtitle="Sign in to manage your startups, follow progress, and keep building."
+      footer={
+        <p className="text-center text-[12px] text-muted">
+          New to Ellipse?{' '}
+          <Link
+            to={`/signup${next !== '/dashboard' ? `?next=${encodeURIComponent(next)}` : ''}`}
+            className="font-semibold text-ink hover:underline"
+          >
+            Create an account
+          </Link>
+        </p>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Email" htmlFor="email" required>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@company.com"
+              className="pl-10"
+              required
+            />
+          </div>
+        </Field>
+        <Field label="Password" htmlFor="password" required>
+          <div className="relative">
+            <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Your password"
+              className="pl-10"
+              required
+            />
+          </div>
+        </Field>
+
+        {error ? (
+          <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-[12px] text-red-700" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        <Button type="submit" className="w-full" loading={submitting}>
+          Sign in
+          <ArrowRight className="size-4" />
+        </Button>
+      </form>
+
+      <button
+        type="button"
+        onClick={useDemo}
+        className="mt-4 w-full rounded-xl border border-dashed border-line bg-panel/60 px-3.5 py-3 text-left text-[11px] leading-relaxed text-muted transition-colors hover:border-zinc-300 hover:text-ink"
+      >
+        <span className="font-semibold text-ink">Use the demo founder account</span>
+        <br />
+        maya@ellipse.dev · Password123!
+      </button>
+
+      <p className="mt-6 text-center text-[10px] leading-relaxed text-subtle">
+        By continuing, you agree to the Ellipse Terms and Privacy Policy.
+      </p>
+    </AuthLayout>
+  )
+}

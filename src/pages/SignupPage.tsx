@@ -1,0 +1,133 @@
+import { ArrowRight, LockKeyhole, Mail, UserRound } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { toast } from 'sonner'
+import { AuthLayout } from '@/components/layout/AuthLayout'
+import { Button } from '@/components/ui/Button'
+import { Field, Input } from '@/components/ui/Input'
+import { usePageTitle } from '@/hooks/usePageTitle'
+import { useAuth } from '@/lib/auth-context'
+
+export default function SignupPage() {
+  usePageTitle('Create an account')
+  const { register } = useAuth()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const next = params.get('next') || '/dashboard'
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [accepted, setAccepted] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!accepted) {
+      setError('Please accept the terms to create an account.')
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const user = await register(name, email, password)
+      toast.success(`Welcome to Ellipse, ${user.name.split(' ')[0]}.`)
+      navigate(next, { replace: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create your account.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <AuthLayout
+      title="Create your account"
+      subtitle="Publish your startup, share your story, and meet the people who can help you grow."
+      footer={
+        <p className="text-center text-[12px] text-muted">
+          Already have an account?{' '}
+          <Link
+            to={`/login${next !== '/dashboard' ? `?next=${encodeURIComponent(next)}` : ''}`}
+            className="font-semibold text-ink hover:underline"
+          >
+            Sign in
+          </Link>
+        </p>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Full name" htmlFor="name" required>
+          <div className="relative">
+            <UserRound className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              id="name"
+              autoComplete="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Your name"
+              className="pl-10"
+              required
+            />
+          </div>
+        </Field>
+        <Field label="Email" htmlFor="email" required>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@company.com"
+              className="pl-10"
+              required
+            />
+          </div>
+        </Field>
+        <Field label="Password" htmlFor="password" hint="At least 8 characters." required>
+          <div className="relative">
+            <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              id="password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Create a password"
+              className="pl-10"
+              minLength={8}
+              required
+            />
+          </div>
+        </Field>
+
+        <label className="flex items-start gap-2.5 text-[11px] leading-relaxed text-muted">
+          <input
+            type="checkbox"
+            checked={accepted}
+            onChange={(event) => setAccepted(event.target.checked)}
+            className="mt-0.5 size-3.5 rounded border-line accent-ink"
+          />
+          <span>
+            I agree to the <span className="font-semibold text-ink">Terms</span> and{' '}
+            <span className="font-semibold text-ink">Privacy Policy</span>, and I&rsquo;m ready to
+            build in public.
+          </span>
+        </label>
+
+        {error ? (
+          <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-[12px] text-red-700" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        <Button type="submit" className="w-full" loading={submitting}>
+          Create account
+          <ArrowRight className="size-4" />
+        </Button>
+      </form>
+    </AuthLayout>
+  )
+}
