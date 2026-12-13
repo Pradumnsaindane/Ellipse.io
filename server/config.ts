@@ -1,0 +1,123 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { z } from 'zod'
+
+/**
+ * Load a local `.env` when present. Node's loader never overrides variables
+ * that were already provided by the process manager or the shell. A malformed
+ * file throws instead of being silently ignored.
+ */
+if (existsSync('.env')) {
+  process.loadEnvFile('.env')
+}
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65_535).default(8787),
+
+  /** Public origin used by the SPA and by links inside transactional email. */
+  APP_ORIGIN: z.string().trim().optional(),
+  /** Comma-separated allowlist for additional origins (www, preview deploys). */
+  APP_ORIGINS: z.string().trim().optional(),
+
+  DATABASE_PATH: z.string().trim().optional(),
+  UPLOAD_DIR: z.string().trim().optional(),
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(1),
+  SESSION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  SEED_DEMO_DATA: z.enum(['true', 'false']).optional(),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  APP_VERSION: z.string().trim().default('0.2.0'),
+
+  RESEND_API_KEY: z.string().trim().optional(),
+  EMAIL_FROM: z.string().trim().default('Ellipse <hello@ellipse.dev>'),
+
+  PAYMENTS_PROVIDER: z.enum(['manual', 'stripe']).default('manual'),
+  STRIPE_SECRET_KEY: z.string().trim().optional(),
+  STRIPE_WEBHOOK_SECRET: z.string().trim().optional(),
+})
+
+const parsed = envSchema.safeParse(process.env)
+if (!parsed.success) {
+  console.error('Invalid environment configuration:', JSON.stringify(parsed.error.flatten(), null, 2))
+  throw new Error('Invalid environment configuration')
+}
+
+const env = parsed.data
+const isProduction = env.NODE_ENV === 'production'
+
+function normalizeOrigin(value: string): string | null {
+  try {
+    return new URL(value).origin
+  } catch {
+    return null
+  }
+}
+
+const configuredOrigins = [env.APP_ORIGIN, ...(env.APP_ORIGINS?.split(',') ?? [])]
+  .map((value) => value?.trim())
+  .filter((value): value is string => Boolean(value))
+
+const allowedOrigins = new Set<string>()
+for (const origin of configuredOrigins) {
+  const normalized = normalizeOrigin(origin)
+  if (!normalized) {
+    throw new Error(`APP_ORIGIN is not a valid URL: ${origin}`)
+  }
+  allowedOrigins.add(normalized)
+}
+
+/**
+ * Production must declare its origin explicitly so the mutation guard can
+ * reject cross-site form posts. Local development gets the usual Vite/API
+ * origins automatically.
+ */
+if (isProduction && allowedOrigins.size === 0) {
+  throw new Error('Set APP_ORIGIN (for example https://ellipse.io) when NODE_ENV=production')
+}
+
+if (!isProduction) {
+  for (const origin of [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    `http://localhost:${env.PORT}`,
+    `http://127.0.0.1:${env.PORT}`,
+  ]) {
+    allowedOrigins.add(origin)
+  }
+}
+
+const appUrl = configuredOrigins[0] ? normalizeOrigin(configuredOrigins[0]) : 'http://localhost:5173'
+
+const seedDemoData =
+  env.SEED_DEMO_DATA === undefined ? !isProduction : env.SEED_DEMO_DATA === 'true'
+
+if (env.PAYMENTS_PROVIDER === 'stripe' && !env.STRIPE_SECRET_KEY) {
+  console.warn('PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY; falling back to manual pledges.')
+}
+
+export const config = Object.freeze({
+  env: env.NODE_ENV,
+  isProduction,
+  isTest: env.NODE_ENV === 'test',
+  port: env.PORT,
+  appUrl: appUrl ?? 'http://localhost:5173',
+  allowedOrigins: Object.freeze([...allowedOrigins]),
+  trustProxy: env.TRUST_PROXY,
+  sessionDays: env.SESSION_DAYS,
+  databasePath: resolve(process.cwd(), env.DATABASE_PATH ?? 'server/data/ellipse.db'),
+  uploadsDir: resolve(process.cwd(), env.UPLOAD_DIR ?? 'server/uploads'),
+  seedDemoData,
+  logLevel: env.LOG_LEVEL,
+  version: env.APP_VERSION,
+  email: Object.freeze({
+    resendApiKey: env.RESEND_API_KEY,
+    from: env.EMAIL_FROM,
+  }),
+  payments: Object.freeze({
+    provider: env.STRIPE_SECRET_KEY ? env.PAYMENTS_PROVIDER : 'manual',
+    stripeSecretKey: env.STRIPE_SECRET_KEY,
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
+  }),
+})
+
+export type AppConfig = typeof config

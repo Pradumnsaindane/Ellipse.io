@@ -1,0 +1,417 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+/**
+ * The app and database are imported dynamically after these variables are set,
+ * so the test run always gets an isolated SQLite file and never seeds demo data.
+ */
+process.env.NODE_ENV = 'test'
+process.env.DATABASE_PATH = join(tmpdir(), `ellipse-api-${randomUUID()}.db`)
+process.env.SEED_DEMO_DATA = 'false'
+process.env.APP_ORIGIN = 'http://localhost:5173'
+process.env.LOG_LEVEL = 'error'
+
+const { createApp } = await import('../app.ts')
+const { db } = await import('../db.ts')
+const { config } = await import('../config.ts')
+
+const app = createApp()
+const server = app.listen(0, '127.0.0.1')
+await new Promise<void>((resolve, reject) => {
+  server.once('listening', resolve)
+  server.once('error', reject)
+})
+
+const address = server.address() as AddressInfo
+const base = `http://127.0.0.1:${address.port}`
+const databasePath = process.env.DATABASE_PATH
+
+let founderCookie = ''
+let investorCookie = ''
+let startupId = ''
+let startupSlug = ''
+let pledgeId = ''
+let helpId = ''
+
+interface CallResult {
+  status: number
+  headers: Headers
+  body: unknown
+  cookie: string
+}
+
+async function call(
+  path: string,
+  options: { method?: string; body?: unknown; cookie?: string; headers?: Record<string, string> } = {},
+): Promise<CallResult> {
+  const headers = new Headers(options.headers)
+  if (options.body !== undefined) headers.set('content-type', 'application/json')
+  if (options.cookie) headers.set('cookie', options.cookie)
+
+  const response = await fetch(`${base}/api${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+
+  const text = await response.text()
+  let body: unknown = null
+  if (text) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = text
+    }
+  }
+
+  return {
+    status: response.status,
+    headers: response.headers,
+    body,
+    cookie: response.headers.getSetCookie()[0]?.split(';')[0] ?? '',
+  }
+}
+
+function field<T>(value: unknown, ...path: string[]): T {
+  let current: unknown = value
+  for (const key of path) {
+    if (current === null || typeof current !== 'object') {
+      throw new Error(`Missing field ${path.join('.')}`)
+    }
+    current = (current as Record<string, unknown>)[key]
+  }
+  return current as T
+}
+
+after(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  db.close()
+  for (const suffix of ['', '-wal', '-shm']) {
+    rmSync(`${databasePath}${suffix}`, { force: true })
+  }
+})
+
+test('health endpoints report database and schema readiness', async () => {
+  const live = await call('/health/live')
+  assert.equal(live.status, 200)
+  assert.equal(field(live.body, 'ok'), true)
+
+  const ready = await call('/health/ready')
+  assert.equal(ready.status, 200)
+  assert.equal(field(ready.body, 'database'), true)
+  assert.equal(field(ready.body, 'schema'), '002_operations')
+})
+
+test('protected routes reject anonymous requests with a request id', async () => {
+  const result = await call('/dashboard')
+  assert.equal(result.status, 401)
+  assert.equal(field(result.body, 'error', 'code'), 'UNAUTHORIZED')
+  assert.ok(field<string>(result.body, 'error', 'requestId').startsWith('req_'))
+})
+
+test('registration validates input and issues a secure session cookie', async () => {
+  const invalid = await call('/auth/register', {
+    method: 'POST',
+    body: { name: 'M', email: 'not-an-email', password: 'short' },
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal(field(invalid.body, 'error', 'code'), 'VALIDATION_ERROR')
+
+  const result = await call('/auth/register', {
+    method: 'POST',
+    body: { name: 'Maya Test', email: 'maya@test.dev', password: 'Password123!' },
+  })
+  assert.equal(result.status, 201)
+  assert.equal(field(result.body, 'user', 'email'), 'maya@test.dev')
+  assert.match(result.cookie, /^ellipse_session=/)
+  founderCookie = result.cookie
+
+  const me = await call('/auth/me', { cookie: founderCookie })
+  assert.equal(me.status, 200)
+  assert.equal(field(me.body, 'user', 'name'), 'Maya Test')
+
+  const duplicate = await call('/auth/register', {
+    method: 'POST',
+    body: { name: 'Maya Again', email: 'MAYA@test.dev', password: 'Password123!' },
+  })
+  assert.equal(duplicate.status, 409)
+  assert.equal(field(duplicate.body, 'error', 'code'), 'EMAIL_TAKEN')
+})
+
+test('a draft startup is invisible publicly but editable by its owner', async () => {
+  const created = await call('/startups', {
+    method: 'POST',
+    cookie: founderCookie,
+    body: {
+      name: 'Aurora Test Labs',
+      tagline: 'A test startup with a clear and useful tagline.',
+      description:
+        'Aurora Test Labs builds deterministic test infrastructure for teams shipping AI products.',
+      category: 'AI & ML',
+      stage: 'Seed',
+      location: 'San Francisco, US',
+      website: 'https://aurora.test',
+      fundingGoal: 100_000,
+      currency: 'USD',
+      status: 'draft',
+    },
+  })
+  assert.equal(created.status, 201)
+  assert.equal(field(created.body, 'startup', 'status'), 'draft')
+  startupId = field(created.body, 'startup', 'id')
+  startupSlug = field(created.body, 'startup', 'slug')
+
+  const hidden = await call(`/startups/${startupSlug}`)
+  assert.equal(hidden.status, 404)
+  assert.equal(field(hidden.body, 'error', 'code'), 'STARTUP_NOT_FOUND')
+
+  const ownerView = await call(`/startups/${startupSlug}`, { cookie: founderCookie })
+  assert.equal(ownerView.status, 200)
+  assert.equal(field(ownerView.body, 'isOwner'), true)
+
+  const published = await call(`/startups/${startupId}`, {
+    method: 'PATCH',
+    cookie: founderCookie,
+    body: { status: 'published' },
+  })
+  assert.equal(published.status, 200)
+  assert.equal(field(published.body, 'startup', 'status'), 'published')
+
+  // A partial PATCH must not apply create-time defaults and wipe the profile.
+  const afterPatch = await call(`/startups/${startupSlug}`, { cookie: founderCookie })
+  assert.equal(field(afterPatch.body, 'startup', 'fundingGoal'), 100_000)
+  assert.equal(field(afterPatch.body, 'startup', 'currency'), 'USD')
+  assert.equal(field(afterPatch.body, 'startup', 'website'), 'https://aurora.test')
+  assert.equal(field(afterPatch.body, 'startup', 'location'), 'San Francisco, US')
+})
+
+test('funding is atomic, idempotent, and blocks self-investment', async () => {
+  const registered = await call('/auth/register', {
+    method: 'POST',
+    body: { name: 'Noor Test', email: 'noor@test.dev', password: 'Password123!' },
+  })
+  assert.equal(registered.status, 201)
+  investorCookie = registered.cookie
+
+  const first = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    cookie: investorCookie,
+    headers: { 'idempotency-key': 'test-fund-key-0001' },
+    body: { amount: 1000, message: 'Great team.' },
+  })
+  assert.equal(first.status, 201)
+  assert.equal(field(first.body, 'funded'), 1000)
+  assert.equal(field(first.body, 'progress'), 1)
+  pledgeId = field(first.body, 'pledge', 'id')
+
+  const replay = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    cookie: investorCookie,
+    headers: { 'idempotency-key': 'test-fund-key-0001' },
+    body: { amount: 1000, message: 'Great team.' },
+  })
+  assert.equal(replay.status, 201)
+  assert.equal(replay.headers.get('idempotent-replayed'), 'true')
+  assert.equal(field(replay.body, 'pledge', 'id'), pledgeId)
+  assert.equal(field(replay.body, 'funded'), 1000)
+
+  const reused = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    cookie: investorCookie,
+    headers: { 'idempotency-key': 'test-fund-key-0001' },
+    body: { amount: 2000, message: 'Different body.' },
+  })
+  assert.equal(reused.status, 409)
+  assert.equal(field(reused.body, 'error', 'code'), 'IDEMPOTENCY_KEY_REUSED')
+
+  const selfFunding = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    cookie: founderCookie,
+    headers: { 'idempotency-key': 'test-self-fund-key-01' },
+    body: { amount: 500, message: '' },
+  })
+  assert.equal(selfFunding.status, 400)
+  assert.equal(field(selfFunding.body, 'error', 'code'), 'OWN_STARTUP')
+
+  // A rejected write must roll back its idempotency row. Otherwise the same
+  // retry would be stuck on REQUEST_IN_PROGRESS instead of reporting the error.
+  const selfFundingRetry = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    cookie: founderCookie,
+    headers: { 'idempotency-key': 'test-self-fund-key-01' },
+    body: { amount: 500, message: '' },
+  })
+  assert.equal(selfFundingRetry.status, 400)
+  assert.equal(field(selfFundingRetry.body, 'error', 'code'), 'OWN_STARTUP')
+
+  const tooSmall = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    cookie: investorCookie,
+    body: { amount: 1, message: '' },
+  })
+  assert.equal(tooSmall.status, 400)
+  assert.equal(field(tooSmall.body, 'error', 'code'), 'VALIDATION_ERROR')
+})
+
+test('help requests are stored once and surface on the founder dashboard', async () => {
+  const first = await call(`/startups/${startupId}/help`, {
+    method: 'POST',
+    cookie: investorCookie,
+    headers: { 'idempotency-key': 'test-help-key-0001' },
+    body: {
+      kind: 'mentorship',
+      message: 'Happy to help with enterprise pricing and introductions.',
+      contactEmail: 'noor@test.dev',
+    },
+  })
+  assert.equal(first.status, 201)
+  helpId = field(first.body, 'request', 'id')
+
+  const replay = await call(`/startups/${startupId}/help`, {
+    method: 'POST',
+    cookie: investorCookie,
+    headers: { 'idempotency-key': 'test-help-key-0001' },
+    body: {
+      kind: 'mentorship',
+      message: 'Happy to help with enterprise pricing and introductions.',
+      contactEmail: 'noor@test.dev',
+    },
+  })
+  assert.equal(replay.status, 201)
+  assert.equal(field(replay.body, 'request', 'id'), helpId)
+
+  const dashboard = await call('/dashboard', { cookie: founderCookie })
+  assert.equal(dashboard.status, 200)
+  assert.equal(field(dashboard.body, 'stats', 'totalRaised'), 1000)
+  assert.equal(field(dashboard.body, 'stats', 'totalBackers'), 1)
+  assert.equal(field(dashboard.body, 'stats', 'activeStartups'), 1)
+  assert.equal(field(dashboard.body, 'stats', 'openHelp'), 1)
+  assert.equal(field(dashboard.body, 'startups', '0', 'investorCount'), 1)
+  assert.equal(field(dashboard.body, 'startups', '0', 'helpCount'), 1)
+  assert.equal(field(dashboard.body, 'helpRequests', '0', 'id'), helpId)
+
+  const investorDashboard = await call('/dashboard', { cookie: investorCookie })
+  assert.equal(field(investorDashboard.body, 'investments', '0', 'amount'), 1000)
+})
+
+test('explore search, filters, and wildcard escaping work', async () => {
+  const search = await call('/startups?q=Aurora&category=AI%20%26%20ML&sort=trending')
+  assert.equal(search.status, 200)
+  assert.equal(field(search.body, 'total'), 1)
+  assert.equal(field(search.body, 'items', '0', 'id'), startupId)
+
+  const wildcard = await call('/startups?q=%25')
+  assert.equal(wildcard.status, 200)
+  assert.equal(field(wildcard.body, 'total'), 0)
+
+  const pageLimit = await call('/startups?limit=999')
+  assert.equal(pageLimit.status, 400)
+  assert.equal(field(pageLimit.body, 'error', 'code'), 'VALIDATION_ERROR')
+})
+
+test('uploads reject spoofed content and accept real images', async () => {
+  const spoofed = new FormData()
+  spoofed.append(
+    'file',
+    new Blob(['<script>alert(1)</script>'], { type: 'image/png' }),
+    'fake.png',
+  )
+  const rejected = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { cookie: founderCookie },
+    body: spoofed,
+  })
+  assert.equal(rejected.status, 400)
+  const rejectedBody = (await rejected.json()) as Record<string, unknown>
+  assert.equal(field(rejectedBody, 'error', 'code'), 'INVALID_FILE_CONTENT')
+
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const form = new FormData()
+  form.append('file', new Blob([png], { type: 'image/png' }), 'pixel.png')
+  const accepted = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { cookie: founderCookie },
+    body: form,
+  })
+  assert.equal(accepted.status, 201)
+  const acceptedBody = (await accepted.json()) as Record<string, unknown>
+  const url = field<string>(acceptedBody, 'file', 'url')
+  assert.match(url, /^\/uploads\/[a-f0-9-]+\.png$/)
+  rmSync(join(config.uploadsDir, url.replace('/uploads/', '')), { force: true })
+})
+
+test('mutations from an unknown browser origin are rejected', async () => {
+  const result = await call('/auth/login', {
+    method: 'POST',
+    headers: { origin: 'https://evil.example' },
+    body: { email: 'maya@test.dev', password: 'Password123!' },
+  })
+  assert.equal(result.status, 403)
+  assert.equal(field(result.body, 'error', 'code'), 'ORIGIN_NOT_ALLOWED')
+})
+
+test('CORS preflight allows declared origins and rejects others', async () => {
+  const allowed = await fetch(`${base}/api/startups`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'http://localhost:5173',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type, idempotency-key',
+    },
+  })
+  assert.equal(allowed.status, 204)
+  assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://localhost:5173')
+  assert.equal(allowed.headers.get('access-control-allow-credentials'), 'true')
+
+  const rejected = await fetch(`${base}/api/startups`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://evil.example',
+      'access-control-request-method': 'POST',
+    },
+  })
+  assert.equal(rejected.status, 403)
+})
+
+test('login rotates sessions, logout revokes them, and audit trail is written', async () => {
+  const badLogin = await call('/auth/login', {
+    method: 'POST',
+    body: { email: 'maya@test.dev', password: 'wrong-password' },
+  })
+  assert.equal(badLogin.status, 401)
+  assert.equal(field(badLogin.body, 'error', 'code'), 'INVALID_CREDENTIALS')
+
+  const login = await call('/auth/login', {
+    method: 'POST',
+    body: { email: 'maya@test.dev', password: 'Password123!' },
+  })
+  assert.equal(login.status, 200)
+  assert.match(login.cookie, /^ellipse_session=/)
+
+  const logout = await call('/auth/logout', { method: 'POST', cookie: login.cookie })
+  assert.equal(logout.status, 200)
+
+  const me = await call('/auth/me', { cookie: login.cookie })
+  assert.equal(me.status, 200)
+  assert.equal(field(me.body, 'user'), null)
+
+  const audits = db
+    .prepare('SELECT COUNT(*) AS total FROM audit_events')
+    .get() as { total: number }
+  assert.ok(Number(audits.total) >= 8)
+})
+
+test('unknown API routes return the shared error envelope', async () => {
+  const result = await call('/does-not-exist')
+  assert.equal(result.status, 404)
+  assert.equal(field(result.body, 'error', 'code'), 'NOT_FOUND')
+  assert.ok(field<string>(result.body, 'error', 'requestId').startsWith('req_'))
+})

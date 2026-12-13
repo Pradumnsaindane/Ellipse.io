@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { config } from '../config.ts'
 import { getOne, getAll, nowIso, run, transaction, type StartupRow } from '../db.ts'
 import { HttpError, slugify } from '../lib.ts'
+import { log } from '../logger.ts'
 import {
   progressPercent,
   toStartupDetail,
@@ -9,6 +11,8 @@ import {
   type StartupDetail,
   type StartupSummary,
 } from '../serialize.ts'
+import { fundingReceivedEmail, helpRequestEmail } from './email-templates.ts'
+import { queueEmail } from './notification-service.ts'
 
 export const CATEGORIES = [
   'AI & ML',
@@ -41,10 +45,24 @@ export const listStartupsQuerySchema = z.object({
   category: z.string().trim().max(40).optional(),
   stage: z.string().trim().max(40).optional(),
   sort: z.enum(['newest', 'trending', 'most_funded', 'goal']).default('newest'),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(24).default(9),
 })
 
+const nameField = z.string().trim().min(2, 'Enter your startup name.').max(80)
+const taglineField = z.string().trim().min(10, 'Add a short tagline.').max(140)
+const descriptionField = z
+  .string()
+  .trim()
+  .min(40, 'Describe your startup in at least 40 characters.')
+  .max(4000)
+const categoryField = z.enum(CATEGORIES, { message: 'Choose a category.' })
+const stageField = z.enum(STAGES, { message: 'Choose a stage.' })
+const fundingGoalField = z.coerce.number().min(0).max(1_000_000_000)
+const currencyField = z.enum(CURRENCIES)
+const statusField = z.enum(['draft', 'published'])
+
+/** Create treats an omitted optional string as an explicit null. */
 const optionalText = (max: number) =>
   z
     .string()
@@ -65,16 +83,33 @@ const optionalUrl = z
     message: 'Website must start with http:// or https://',
   })
 
-export const startupSchema = z.object({
-  name: z.string().trim().min(2, 'Enter your startup name.').max(80),
-  tagline: z.string().trim().min(10, 'Add a short tagline.').max(140),
-  description: z
+/** Update must preserve fields the client did not send. */
+const optionalTextUpdate = (max: number) =>
+  z
     .string()
     .trim()
-    .min(40, 'Describe your startup in at least 40 characters.')
-    .max(4000),
-  category: z.enum(CATEGORIES, { message: 'Choose a category.' }),
-  stage: z.enum(STAGES, { message: 'Choose a stage.' }),
+    .max(max)
+    .optional()
+    .nullable()
+    .transform((value) => (value === undefined ? undefined : value ? value : null))
+
+const optionalUrlUpdate = z
+  .string()
+  .trim()
+  .max(400)
+  .optional()
+  .nullable()
+  .transform((value) => (value === undefined ? undefined : value ? value : null))
+  .refine((value) => value === undefined || value === null || /^https?:\/\//i.test(value), {
+    message: 'URLs must start with http:// or https://',
+  })
+
+export const startupSchema = z.object({
+  name: nameField,
+  tagline: taglineField,
+  description: descriptionField,
+  category: categoryField,
+  stage: stageField,
   location: optionalText(120),
   website: optionalUrl,
   logoUrl: optionalUrl,
@@ -87,12 +122,38 @@ export const startupSchema = z.object({
   market: optionalText(4000),
   businessModel: optionalText(4000),
   traction: optionalText(4000),
-  fundingGoal: z.coerce.number().min(0).max(1_000_000_000).default(0),
-  currency: z.enum(CURRENCIES).default('USD'),
-  status: z.enum(['draft', 'published']).default('draft'),
+  fundingGoal: fundingGoalField.default(0),
+  currency: currencyField.default('USD'),
+  status: statusField.default('draft'),
 })
 
-export const updateStartupSchema = startupSchema.partial()
+/**
+ * A dedicated update schema is required: deriving it with `.partial()` would
+ * still apply create-time defaults and null transforms, silently resetting a
+ * startup's funding goal, currency, and story fields on every PATCH.
+ */
+export const updateStartupSchema = z.object({
+  name: nameField.optional(),
+  tagline: taglineField.optional(),
+  description: descriptionField.optional(),
+  category: categoryField.optional(),
+  stage: stageField.optional(),
+  location: optionalTextUpdate(120),
+  website: optionalUrlUpdate,
+  logoUrl: optionalUrlUpdate,
+  coverUrl: optionalUrlUpdate,
+  pitchDeckUrl: optionalUrlUpdate,
+  foundedYear: z.coerce.number().int().min(1900).max(2100).optional().nullable(),
+  teamSize: z.coerce.number().int().min(1).max(1_000_000).optional().nullable(),
+  problem: optionalTextUpdate(4000),
+  solution: optionalTextUpdate(4000),
+  market: optionalTextUpdate(4000),
+  businessModel: optionalTextUpdate(4000),
+  traction: optionalTextUpdate(4000),
+  fundingGoal: fundingGoalField.optional(),
+  currency: currencyField.optional(),
+  status: statusField.optional(),
+})
 
 export const fundSchema = z.object({
   amount: z.coerce
@@ -181,8 +242,9 @@ export function listStartups(query: ListQuery): StartupListResult {
   const params: Array<string | number> = []
 
   if (query.q) {
-    where.push('(s.name LIKE ? OR s.tagline LIKE ? OR s.description LIKE ?)')
-    const like = `%${query.q}%`
+    where.push("(s.name LIKE ? ESCAPE '\\' OR s.tagline LIKE ? ESCAPE '\\' OR s.description LIKE ? ESCAPE '\\')")
+    const escaped = query.q.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')
+    const like = `%${escaped}%`
     params.push(like, like, like)
   }
   if (query.category && query.category !== 'All') {
@@ -422,6 +484,7 @@ export function recordFunding(
   })
 
   const updated = requireStartup(startup.id)
+  notifyFunding(startup.id, investorId, amountCents, data.message || null)
   return {
     pledge: { id: pledgeId, amount: amountCents / 100, createdAt: now },
     funded: updated.funded_cents / 100,
@@ -432,7 +495,7 @@ export function recordFunding(
 
 /** Stores a structured offer of help for the founder's dashboard inbox. */
 export function requestHelp(startupId: string, requesterId: string, data: HelpInput) {
-  requirePublishedStartup(startupId)
+  const startup = requirePublishedStartup(startupId)
   const id = `hlp_${randomUUID()}`
   const now = nowIso()
   run(
@@ -440,5 +503,83 @@ export function requestHelp(startupId: string, requesterId: string, data: HelpIn
      VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
     [id, startupId, requesterId, data.kind, data.message, data.contactEmail, now],
   )
+  notifyHelp(startup.id, requesterId, data.kind, data.message, data.contactEmail)
   return { id, kind: data.kind, status: 'open', createdAt: now }
+}
+
+interface NotificationTarget {
+  startup_name: string
+  owner_name: string
+  owner_email: string
+  currency: string
+}
+
+function notificationTarget(startupId: string): NotificationTarget | undefined {
+  return getOne<NotificationTarget>(
+    `SELECT s.name AS startup_name, u.name AS owner_name, u.email AS owner_email, s.currency
+     FROM startups s JOIN users u ON u.id = s.owner_id
+     WHERE s.id = ?`,
+    [startupId],
+  )
+}
+
+function notifyFunding(
+  startupId: string,
+  investorId: string,
+  amountCents: number,
+  message: string | null,
+): void {
+  try {
+    const target = notificationTarget(startupId)
+    const investor = getOne<{ name: string }>('SELECT name FROM users WHERE id = ?', [investorId])
+    if (!target || !investor) return
+    queueEmail({
+      to: target.owner_email,
+      ...fundingReceivedEmail({
+        founderName: target.owner_name,
+        startupName: target.startup_name,
+        investorName: investor.name,
+        amountCents,
+        currency: target.currency,
+        message,
+        dashboardUrl: `${config.appUrl}/dashboard`,
+      }),
+    })
+  } catch (error) {
+    log('warn', 'funding_notification_failed', {
+      startupId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+function notifyHelp(
+  startupId: string,
+  requesterId: string,
+  kind: string,
+  message: string,
+  contactEmail: string,
+): void {
+  try {
+    const target = notificationTarget(startupId)
+    const requester = getOne<{ name: string }>('SELECT name FROM users WHERE id = ?', [requesterId])
+    if (!target || !requester) return
+    queueEmail({
+      to: target.owner_email,
+      ...helpRequestEmail({
+        founderName: target.owner_name,
+        startupName: target.startup_name,
+        requesterName: requester.name,
+        kind,
+        message,
+        contactEmail,
+        dashboardUrl: `${config.appUrl}/dashboard`,
+      }),
+    })
+  } catch (error) {
+    log('warn', 'help_notification_failed', {
+      startupId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
 }

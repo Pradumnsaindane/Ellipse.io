@@ -68,6 +68,15 @@ export interface ListStartupParams {
   limit?: number
 }
 
+/** Generated per money/message write so a network retry cannot duplicate it. */
+function idempotencyHeader(): Record<string, string> {
+  const key =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `key-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+  return { 'Idempotency-Key': key }
+}
+
 export const api = {
   me: () => request<{ user: User | null }>('/auth/me'),
   login: (email: string, password: string) =>
@@ -116,6 +125,7 @@ export const api = {
       progress: number
     }>(`/startups/${id}/fund`, {
       method: 'POST',
+      headers: idempotencyHeader(),
       body: JSON.stringify({ amount, message }),
     }),
   requestHelp: (
@@ -124,7 +134,11 @@ export const api = {
   ) =>
     request<{ request: { id: string; kind: string; status: string; createdAt: string } }>(
       `/startups/${id}/help`,
-      { method: 'POST', body: JSON.stringify(input) },
+      {
+        method: 'POST',
+        headers: idempotencyHeader(),
+        body: JSON.stringify(input),
+      },
     ),
 
   dashboard: () => request<DashboardData>('/dashboard'),

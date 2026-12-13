@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { clearSessionCookie, SESSION_COOKIE, setSessionCookie } from '../auth.ts'
 import { parseBody } from '../lib.ts'
+import { auditContext, recordAudit } from '../services/audit-service.ts'
 import {
   authenticate,
   loginSchema,
@@ -11,23 +12,57 @@ import {
 
 export const authRouter = Router()
 
+authRouter.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  next()
+})
+
 authRouter.post('/register', (req, res) => {
   const data = parseBody(registerSchema, req.body)
+  const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
   const result = registerUser(data)
+  if (previous) logoutUser(previous)
   setSessionCookie(res, result.token, result.expiresAt)
+
+  recordAudit({
+    actorId: result.user.id,
+    action: 'auth.register',
+    entityType: 'user',
+    entityId: result.user.id,
+    context: auditContext(req),
+  })
+
   res.status(201).json({ user: result.user })
 })
 
 authRouter.post('/login', (req, res) => {
   const data = parseBody(loginSchema, req.body)
+  const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
   const result = authenticate(data)
+  if (previous) logoutUser(previous)
   setSessionCookie(res, result.token, result.expiresAt)
+
+  recordAudit({
+    actorId: result.user.id,
+    action: 'auth.login',
+    entityType: 'user',
+    entityId: result.user.id,
+    context: auditContext(req),
+  })
+
   res.json({ user: result.user })
 })
 
 authRouter.post('/logout', (req, res) => {
+  const actorId = req.user?.id ?? null
   logoutUser(req.cookies?.[SESSION_COOKIE] as string | undefined)
   clearSessionCookie(res)
+  recordAudit({
+    actorId,
+    action: 'auth.logout',
+    entityType: 'session',
+    context: auditContext(req),
+  })
   res.json({ ok: true })
 })
 

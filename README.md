@@ -14,15 +14,17 @@
 Requirements: **Node.js 24.22+** (the API uses the built-in `node:sqlite` module) and npm 11+.
 
 ```bash
+cp .env.example .env   # optional in development; no third-party keys required
 npm install
 npm run dev
 ```
 
 - Web app: http://localhost:5173
 - API: http://localhost:8787
-- Health check: http://localhost:8787/api/health
+- Readiness check: http://localhost:8787/api/health
+- Liveness check: http://localhost:8787/api/health/live
 
-Vite proxies `/api` and `/uploads` to the API, so the frontend runs from a single origin in development.
+Vite proxies `/api` and `/uploads` to the API, so the frontend runs from a single origin in development. The API validates its environment at boot and refuses to start with an invalid configuration.
 
 ### Demo accounts
 
@@ -32,9 +34,9 @@ All seeded accounts use the password **`Password123!`**.
 | --- | --- | --- |
 | `maya@ellipse.dev` | Maya Chen | Nimbus Labs |
 | `arjun@ellipse.dev` | Arjun Patel | Verdant Grid |
-| `lena@ellipse.dev` | Lena Fischer | Signal Health |
-| `sam@ellipse.dev` | Sam Rivera | Atlas Freight |
-| `noor@ellipse.dev` | Noor Haddad | SkillSpring |
+| `lena@ellipse.dev` | Lena Ortiz | PulseCare |
+| `sam@ellipse.dev` | Sam Rivera | Orbit Robotics |
+| `noor@ellipse.dev` | Noor Haddad | Craftly |
 
 The login page also includes a one-click demo-account button. New accounts can be created from `/signup`.
 
@@ -49,7 +51,29 @@ The login page also includes a one-click demo-account button. New accounts can b
 | `npm run start` | Run the API and serve the built `dist/` bundle |
 | `npm run db:seed` | Seed the database if it is empty |
 | `npm run db:reset` | Delete the local database and reseed demo data |
+| `npm test` | Run the API integration suite against an isolated SQLite database |
 | `npm run lint` | Run Oxlint |
+
+### Configuration
+
+Everything is read through `server/config.ts` and validated with Zod. Copy `.env.example` for the full list. The important production values are:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NODE_ENV` | `development` | Enables Secure cookies, strict CSP, and production logging |
+| `PORT` | `8787` | API / single-origin app port |
+| `APP_ORIGIN` | `http://localhost:5173` | Public origin used by CORS-style mutation checks and email links |
+| `APP_ORIGINS` | — | Extra comma-separated origins (www, previews) |
+| `DATABASE_PATH` | `server/data/ellipse.db` | SQLite file |
+| `UPLOAD_DIR` | `server/uploads` | Local upload directory |
+| `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Never seed demo accounts into production |
+| `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
+
+`APP_ORIGIN` is required when `NODE_ENV=production`, so a deployed instance cannot silently accept cross-site mutations.
+
+### Third-party keys
+
+None are required to run the product. The exact keys to add before launch — payments, email, storage, monitoring, CAPTCHA — are documented with env vars and integration seams in **[docs/API-KEYS.md](docs/API-KEYS.md)**.
 
 ---
 
@@ -111,12 +135,17 @@ src/
   lib/            API client, auth context, types, formatting
   assets/         Landing imagery, people photos, logo
 server/
-  index.ts        Express app, security middleware, static serving
-  db.ts           SQLite schema, helpers, transactions
-  auth.ts         Sessions, scrypt hashing, auth middleware
+  index.ts        Bootstrap: migrations, seed, listen, janitors, graceful shutdown
+  app.ts          Express composition: security, limits, routes, static, errors
+  config.ts       Environment parsing + validation (Zod), origin allowlist
+  http.ts         Request ids, structured access logs, origin guard, error mapper
+  logger.ts       JSON logs in production, readable logs in development
+  db.ts           Versioned migrations, prepared helpers, WAL transactions
+  auth.ts         Sessions, scrypt hashing, auth middleware, session purge
   routes/         Thin controllers: auth, startups, dashboard, uploads
-  services/       Domain logic: auth, startups, dashboard, uploads
+  services/       Domain logic, idempotency, audit trail, email outbox
   serialize.ts    DTOs: cents → amounts, owner joins, progress
+  tests/          HTTP integration suite (node:test)
   seed.ts         Deterministic demo data
   uploads/        Local upload storage (gitignored)
   data/           SQLite database (gitignored)
@@ -131,14 +160,19 @@ server/
 | `startups` | Company profile, story fields, goal/funded cents, status, owner |
 | `funding` | Individual commitments with amount, note, investor, timestamp |
 | `help_requests` | Structured offers of help with contact email and status |
+| `idempotency_keys` | Replay-safe money/message writes keyed by user + scope + key |
+| `audit_events` | Append-only security trail for auth, publishing, funding, help, uploads |
+| `notification_outbox` | Durable email queue with retry count and provider id |
+| `schema_migrations` | Applied migration ids for safe additive deploys |
 
-Money is stored in integer cents. Funding inserts and the startup total update happen in one transaction. Indexes cover status/date feeds, category, owner, funded totals, and both funding/help lookup paths.
+Money is stored in integer cents. Funding inserts and the startup total update happen in one transaction. Indexes cover status/date feeds, category, owner, funded totals, and both funding/help lookup paths. Migrations are additive and run automatically at boot, so an existing database upgrades in place.
 
 ### API
 
 | Method | Route | Notes |
 | --- | --- | --- |
-| `GET` | `/api/health` | Liveness probe |
+| `GET` | `/api/health` | Readiness probe (database + schema version) |
+| `GET` | `/api/health/live` | Liveness probe (process only) |
 | `POST` | `/api/auth/register` | Create account + session |
 | `POST` | `/api/auth/login` | Rate-limited sign-in |
 | `POST` | `/api/auth/logout` | Destroy session |
@@ -149,22 +183,27 @@ Money is stored in integer cents. Funding inserts and the startup total update h
 | `POST` | `/api/startups` | Create a startup |
 | `PATCH` | `/api/startups/:id` | Owner-only update |
 | `DELETE` | `/api/startups/:id` | Owner-only delete |
-| `POST` | `/api/startups/:id/fund` | Record a commitment (not your own startup) |
-| `POST` | `/api/startups/:id/help` | Send a help request |
+| `POST` | `/api/startups/:id/fund` | Record a commitment (not your own startup); supports `Idempotency-Key` |
+| `POST` | `/api/startups/:id/help` | Send a help request; supports `Idempotency-Key` |
 | `GET` | `/api/dashboard` | Owner stats, startups, funding, inbox, investments |
-| `POST` | `/api/uploads` | Authenticated image/PDF upload |
+| `POST` | `/api/uploads` | Authenticated image/PDF upload with magic-byte validation |
 
-Errors are consistent JSON: `{ "error": { "code", "message", "details?" } }`.
+Errors are consistent JSON: `{ "error": { "code", "message", "details?", "requestId" } }`. Every response carries `X-Request-Id`, and the same id appears in structured logs.
+
+Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the same key and body replays the original response (`Idempotent-Replayed: true`) instead of double-charging or duplicating the request. Reusing a key with a different body returns `409 IDEMPOTENCY_KEY_REUSED`.
 
 ### Security
 
 - HttpOnly, SameSite=Lax cookies; `Secure` automatically enabled when `NODE_ENV=production`
-- scrypt password hashing with per-user salts and timing-safe comparison
-- Zod schemas on every write path and query parsing on reads
-- Helmet headers, `x-powered-by` disabled, request body limits, trusted proxy setting
-- Global API rate limit plus a stricter auth limiter
+- scrypt password hashing with per-user salts, timing-safe comparison, and a dummy hash so unregistered emails take the same time as wrong passwords
+- Session rotation on login, server-side revocation on logout, hourly purge of expired sessions
+- Zod schemas on every write path, including a dedicated PATCH schema that cannot reset omitted fields
+- Helmet headers, strict production CSP, `x-powered-by` disabled, request body limits, trusted proxy setting
+- Origin allowlist on every unsafe method, closing the CSRF gap left by SameSite=Lax
+- Global API rate limit plus a stricter auth limiter; reads of `/auth/me` are exempt
 - Ownership checks on update, delete, and draft access
-- Upload MIME allowlist and 8 MB file limit
+- Upload MIME allowlist, magic-byte content checks, and an 8 MB limit; PDFs are served as attachments
+- Idempotency keys for funding and help; audit trail for security-relevant actions
 - No secrets are stored in the frontend bundle
 
 ---
@@ -178,15 +217,25 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 3. **Keyset pagination + search** — switch `/api/startups` from `LIMIT/OFFSET` to cursor pagination and add a dedicated search service (Typesense, Meilisearch, or OpenSearch) for full-text and faceted discovery.
 4. **Caching** — Redis for session lookups, category counts, homepage strips, and short-lived explore feeds. Add HTTP cache headers / a CDN for public profiles and marketing pages.
 5. **Media** — move uploads to S3/R2, serve through a CDN, and use signed URLs for pitch decks. Run image transformations at the edge.
-6. **Funding write path** — use a queue for commitments, idempotency keys, and an append-only ledger (double-entry). A real payment provider (Stripe/Adyen) replaces the demo’s instant commitments; webhooks reconcile settlements asynchronously.
+6. **Funding write path** — idempotency keys, a single transaction, and an audit row are already in place for pledges. Add a payment provider + webhook, a queue for settlement, and a double-entry ledger before moving real money (see [docs/API-KEYS.md](docs/API-KEYS.md)).
 7. **Read models** — materialize “trending” and category feeds; compute totals from the ledger into a `startup_stats` table or cache rather than scanning `funding` on every request.
-8. **Observability** — structured logs, OpenTelemetry traces, RED/USE metrics, error tracking, and alerting on auth failures, funding spikes, and p95 latency.
+8. **Observability** — structured JSON logs, request ids, readiness checks, and audit events already ship. Add OpenTelemetry traces, RED/USE metrics, error tracking, and alerting on auth failures, funding spikes, and p95 latency.
 9. **Operations** — infrastructure as code, blue/green deploys, automated backups and point-in-time recovery, multi-AZ Postgres, CDN edge caching, and a documented DR runbook.
 
 ---
+
+## Verification
+
+```bash
+npm run build   # frontend + server type-check, production bundle
+npm test        # 12 HTTP integration tests against a throwaway database
+npm run lint
+```
+
+The integration suite covers health/readiness, registration and duplicate email, session cookies and rotation, draft privacy, publishing, funding transaction + idempotent replay + self-funding rejection, help requests, dashboard aggregation, search escaping, upload content spoofing, origin rejection, logout revocation, audit writes, and the shared 404 envelope.
 
 ## Notes
 
 - The supplied Apprise screenshot and copy deck are used as the visual source of truth; branding, copy where practical, and the product story are adapted for Ellipse.
 - Uploaded files and the SQLite database are gitignored and recreated automatically.
-- This is a functional product demo; funding commitments are recorded in the platform and do not move real money.
+- This is a functional product demo; funding commitments are recorded in the platform and do not move real money. Real payments require the provider keys and ledger work described in [docs/API-KEYS.md](docs/API-KEYS.md).

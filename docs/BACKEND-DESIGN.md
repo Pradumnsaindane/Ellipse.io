@@ -265,7 +265,7 @@ There is no "paid" state in the demo; production adds `pending → settled | fai
 - SQLite runs in WAL mode with `busy_timeout = 5000`; funding uses `BEGIN IMMEDIATE`.
 - Static uploads are served with `maxAge=30d, immutable`; the SPA `index.html` is `no-cache` and held in memory.
 - Public GET responses can be cached behind a CDN safely; `/api/dashboard` and `/api/auth/me` are user-specific and must not be cached.
-- Repeated funding submissions are currently possible (no idempotency key). Production adds an `Idempotency-Key` header and a unique constraint before accepting a charge.
+- Funding and help accept `Idempotency-Key`. The key is unique per user + scope, stores the response body, and replays it on retry; a different body with the same key is rejected. See section 8.
 
 ---
 
@@ -278,21 +278,120 @@ There is no "paid" state in the demo; production adds `pending → settled | fai
 | Explore search | `LIKE` + `LIMIT/OFFSET` | Typesense/OpenSearch + keyset pagination |
 | Sessions | Hashed tokens in SQLite | Redis with TTL |
 | Uploads | Local `server/uploads` | S3/R2 + CDN + signed URLs |
-| Funding | Synchronous transaction | Queue + idempotency + Stripe webhooks + ledger |
+| Funding | Synchronous transaction + idempotency + audit | Queue + Stripe webhooks + double-entry ledger |
 | Feeds | Counts computed per request | Materialised `startup_stats` / cached DTOs |
-| Observability | Console errors | OpenTelemetry, structured logs, alerts |
+| Observability | Structured logs + request ids + audit table | OpenTelemetry, metrics, error tracking, alerts |
 
 The **service function names and DTOs stay the same**; only the implementations behind them change. That is why the component map above remains valid at scale.
 
 ---
 
-## 8. Source map
+## 8. Operational hardening (implemented)
+
+### 8.1 Boot sequence
+
+```
+server/index.ts
+  ├─ config.ts          parse + validate env (fail fast)
+  ├─ createApp()
+  │    ├─ db.ts         run pending migrations in a transaction
+  │    ├─ requestContext X-Request-Id + access log
+  │    ├─ Helmet/CSP, origin guard, body limits, cookies
+  │    └─ mount /api routes, /uploads, SPA, error handler
+  ├─ seedIfEmpty()      only when SEED_DEMO_DATA is enabled
+  ├─ purgeExpiredSessions()
+  ├─ listen()
+  ├─ hourly maintenance (sessions, idempotency keys, sent email, old audit)
+  └─ email outbox worker
+```
+
+`SIGINT` / `SIGTERM` stop accepting connections, clear timers, close SQLite, and
+force-exit after 10 seconds if a socket refuses to drain.
+
+### 8.2 Request lifecycle
+
+Every request gets `req.requestId` (honouring a safe inbound `X-Request-Id`) and
+an `X-Request-Id` response header. On `finish`, one structured log line records
+method, path, status, duration, user id, and request id. Errors return the same
+id inside the JSON envelope.
+
+The **origin guard** runs before authentication. Any `POST`/`PATCH`/`DELETE`
+with an `Origin` header must match `APP_ORIGIN`/`APP_ORIGINS` (plus localhost in
+development). Non-browser clients without `Origin` still work.
+
+### 8.3 Idempotent writes
+
+```
+POST /startups/:id/fund
+  Idempotency-Key: <uuid>
+        │
+        ├─ no key ───────────────► execute once
+        ├─ key exists, same hash ─► replay stored status + body
+        ├─ key exists, diff hash ─► 409 IDEMPOTENCY_KEY_REUSED
+        └─ new key ───────────────► INSERT processing → execute → UPDATE completed
+                                        └─ failure: DELETE row so retry is allowed
+```
+
+Hashed request payloads are compared before replay. The frontend generates a key
+for every funding/help submission; integrations should reuse the same key when
+retrying the same logical request.
+
+### 8.4 Audit trail
+
+`audit_events` is append-only and records actor, action, entity, metadata, IP,
+and user agent for: register, login, logout, startup create/update/delete,
+funding, help, and uploads. Writes are best-effort and never fail the request.
+
+### 8.5 Transactional email outbox
+
+Registration, funding, and help insert an email row into `notification_outbox`
+inside the same process. A bounded worker drains it every 30 seconds:
+
+- no `RESEND_API_KEY` → log a preview and mark `skipped`
+- provider success → `sent` + provider id
+- provider failure → `failed`, increment `attempts`, stop after 5
+- multiple instances are safe because rows move out of the pending state
+
+Provider calls happen outside the request, so a slow email API cannot add
+latency to signup or funding.
+
+### 8.6 Upload safety
+
+Multer buffers at most one 8 MB file in memory. The route then checks the
+declared MIME allowlist **and** the file signature (PNG/JPEG/WebP/PDF) before a
+UUID filename is written with `flag: 'wx'`. Invalid content never reaches disk.
+PDFs are served with `Content-Disposition: attachment` and every upload response
+sets `X-Content-Type-Options: nosniff`.
+
+### 8.7 Migrations and configuration
+
+`schema_migrations` records each applied migration. Existing databases adopt
+the runner because the first migration is idempotent (`CREATE TABLE IF NOT
+EXISTS`). All environment reads live in `server/config.ts`; production requires
+`APP_ORIGIN`, disables demo seeding by default, and enables Secure cookies,
+strict CSP, and JSON logs.
+
+### 8.8 Tests
+
+`npm test` starts the real Express app on an ephemeral port against a throwaway
+SQLite file and covers auth, draft privacy, publishing, funding transaction +
+idempotency + self-funding rejection, help requests, dashboard aggregation,
+search escaping, upload spoofing, origin rejection, logout revocation, audit
+writes, and the 404 envelope.
+
+---
+
+## 9. Source map
 
 | Layer | Files |
 | --- | --- |
 | UI components | `src/components/landing/*`, `src/components/startups/*`, `src/pages/*` |
 | Typed client | `src/lib/api.ts`, `src/lib/types.ts`, `src/lib/auth-context.ts` |
+| Bootstrap | `server/index.ts`, `server/config.ts`, `server/logger.ts` |
+| HTTP composition | `server/app.ts`, `server/http.ts`, `server/express.d.ts` |
 | HTTP routes | `server/routes/{auth,startups,dashboard,uploads}.ts` |
 | Domain services | `server/services/{auth,startup,dashboard,upload}-service.ts` |
+| Operations services | `server/services/{idempotency,audit,notification,maintenance}-service.ts`, `email-templates.ts` |
 | Persistence | `server/db.ts`, `server/serialize.ts`, `server/seed.ts` |
-| Security & transport | `server/auth.ts`, `server/index.ts`, `server/lib.ts` |
+| Tests | `server/tests/api.test.ts` |
+| Security & secrets | `server/auth.ts`, `server/lib.ts`, `docs/API-KEYS.md` |

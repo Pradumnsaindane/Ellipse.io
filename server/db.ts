@@ -1,103 +1,185 @@
 import { mkdirSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { config } from './config.ts'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const root = resolve(here, '..')
-const dataDir = resolve(root, 'server', 'data')
-mkdirSync(dataDir, { recursive: true })
+mkdirSync(dirname(config.databasePath), { recursive: true })
 
-const dbPath = process.env.DATABASE_PATH ?? resolve(dataDir, 'ellipse.db')
-export const db = new DatabaseSync(dbPath)
+export const db = new DatabaseSync(config.databasePath)
 
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
   PRAGMA busy_timeout = 5000;
+  PRAGMA synchronous = NORMAL;
 `)
 
-const schema = `
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  email TEXT NOT NULL UNIQUE,
-  password_hash TEXT NOT NULL,
-  avatar_url TEXT,
-  bio TEXT,
-  role TEXT NOT NULL DEFAULT 'founder',
-  created_at TEXT NOT NULL
-);
+/**
+ * Migrations are additive and recorded so a database created before the
+ * migration runner existed can adopt it without losing data.
+ */
+const migrations: ReadonlyArray<{ id: string; sql: string }> = [
+  {
+    id: '001_core_schema',
+    sql: `
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        avatar_url TEXT,
+        bio TEXT,
+        role TEXT NOT NULL DEFAULT 'founder',
+        created_at TEXT NOT NULL
+      );
 
-CREATE TABLE IF NOT EXISTS sessions (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
 
-CREATE TABLE IF NOT EXISTS startups (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  slug TEXT NOT NULL UNIQUE,
-  tagline TEXT NOT NULL,
-  description TEXT NOT NULL,
-  category TEXT NOT NULL,
-  stage TEXT NOT NULL,
-  location TEXT,
-  website TEXT,
-  logo_url TEXT,
-  cover_url TEXT,
-  pitch_deck_url TEXT,
-  founded_year INTEGER,
-  team_size INTEGER,
-  problem TEXT,
-  solution TEXT,
-  market TEXT,
-  business_model TEXT,
-  traction TEXT,
-  funding_goal_cents INTEGER NOT NULL DEFAULT 0,
-  funded_cents INTEGER NOT NULL DEFAULT 0,
-  currency TEXT NOT NULL DEFAULT 'USD',
-  status TEXT NOT NULL DEFAULT 'draft',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_startups_status_created ON startups(status, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_startups_category ON startups(category);
-CREATE INDEX IF NOT EXISTS idx_startups_owner ON startups(owner_id);
-CREATE INDEX IF NOT EXISTS idx_startups_funded ON startups(funded_cents DESC);
+      CREATE TABLE IF NOT EXISTS startups (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        tagline TEXT NOT NULL,
+        description TEXT NOT NULL,
+        category TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        location TEXT,
+        website TEXT,
+        logo_url TEXT,
+        cover_url TEXT,
+        pitch_deck_url TEXT,
+        founded_year INTEGER,
+        team_size INTEGER,
+        problem TEXT,
+        solution TEXT,
+        market TEXT,
+        business_model TEXT,
+        traction TEXT,
+        funding_goal_cents INTEGER NOT NULL DEFAULT 0,
+        funded_cents INTEGER NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'USD',
+        status TEXT NOT NULL DEFAULT 'draft',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_startups_status_created ON startups(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_startups_category ON startups(category);
+      CREATE INDEX IF NOT EXISTS idx_startups_owner ON startups(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_startups_funded ON startups(funded_cents DESC);
 
-CREATE TABLE IF NOT EXISTS funding (
-  id TEXT PRIMARY KEY,
-  startup_id TEXT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
-  investor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  amount_cents INTEGER NOT NULL,
-  message TEXT,
-  status TEXT NOT NULL DEFAULT 'committed',
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_funding_startup ON funding(startup_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_funding_investor ON funding(investor_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS funding (
+        id TEXT PRIMARY KEY,
+        startup_id TEXT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+        investor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        amount_cents INTEGER NOT NULL,
+        message TEXT,
+        status TEXT NOT NULL DEFAULT 'committed',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_funding_startup ON funding(startup_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_funding_investor ON funding(investor_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS help_requests (
-  id TEXT PRIMARY KEY,
-  startup_id TEXT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
-  requester_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  message TEXT NOT NULL,
-  contact_email TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'open',
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_help_startup ON help_requests(startup_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_help_requester ON help_requests(requester_id, created_at DESC);
-`
+      CREATE TABLE IF NOT EXISTS help_requests (
+        id TEXT PRIMARY KEY,
+        startup_id TEXT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+        requester_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        message TEXT NOT NULL,
+        contact_email TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_help_startup ON help_requests(startup_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_help_requester ON help_requests(requester_id, created_at DESC);
+    `,
+  },
+  {
+    id: '002_operations',
+    sql: `
+      CREATE TABLE IF NOT EXISTS idempotency_keys (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'processing',
+        response_status INTEGER,
+        response_body TEXT,
+        created_at TEXT NOT NULL,
+        completed_at TEXT,
+        PRIMARY KEY (user_id, scope, key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at);
+
+      CREATE TABLE IF NOT EXISTS audit_events (
+        id TEXT PRIMARY KEY,
+        actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        action TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT,
+        metadata TEXT,
+        ip TEXT,
+        user_agent TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_events(actor_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_events(entity_type, entity_id);
+
+      CREATE TABLE IF NOT EXISTS notification_outbox (
+        id TEXT PRIMARY KEY,
+        to_email TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        html TEXT NOT NULL,
+        text_body TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        provider_id TEXT,
+        created_at TEXT NOT NULL,
+        sent_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_outbox_status ON notification_outbox(status, created_at);
+
+      CREATE INDEX IF NOT EXISTS idx_startups_status_funded ON startups(status, funded_cents DESC);
+      CREATE INDEX IF NOT EXISTS idx_help_status ON help_requests(status, created_at DESC);
+    `,
+  },
+]
 
 export function initDb(): void {
-  db.exec(schema)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    );
+  `)
+
+  const applied = new Set(
+    getAll<{ id: string }>('SELECT id FROM schema_migrations').map((row) => row.id),
+  )
+
+  for (const migration of migrations) {
+    if (applied.has(migration.id)) continue
+    transaction(() => {
+      db.exec(migration.sql)
+      run('INSERT OR IGNORE INTO schema_migrations (id, applied_at) VALUES (?, ?)', [
+        migration.id,
+        nowIso(),
+      ])
+    })
+  }
+}
+
+export function getSchemaVersion(): string {
+  return getOne<{ id: string }>('SELECT id FROM schema_migrations ORDER BY id DESC LIMIT 1')?.id ?? 'none'
 }
 
 export type SqlValue = string | number | bigint | null | Uint8Array
@@ -114,8 +196,33 @@ export function run(sql: string, params: SqlValue[] = []) {
   return db.prepare(sql).run(...params)
 }
 
+/**
+ * Runs work atomically. Nested calls use savepoints instead of failing on
+ * `BEGIN`, so a service that is already transactional (funding) can be called
+ * from a larger transaction (idempotency) without changing its contract.
+ */
+let transactionDepth = 0
+
 export function transaction<T>(fn: () => T): T {
+  if (transactionDepth > 0) {
+    const savepoint = `sp_${transactionDepth}`
+    transactionDepth += 1
+    db.exec(`SAVEPOINT ${savepoint}`)
+    try {
+      const result = fn()
+      db.exec(`RELEASE ${savepoint}`)
+      return result
+    } catch (error) {
+      db.exec(`ROLLBACK TO ${savepoint}`)
+      db.exec(`RELEASE ${savepoint}`)
+      throw error
+    } finally {
+      transactionDepth -= 1
+    }
+  }
+
   db.exec('BEGIN IMMEDIATE')
+  transactionDepth += 1
   try {
     const result = fn()
     db.exec('COMMIT')
@@ -123,6 +230,8 @@ export function transaction<T>(fn: () => T): T {
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
+  } finally {
+    transactionDepth -= 1
   }
 }
 

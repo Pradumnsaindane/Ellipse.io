@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { createSession, destroySession, hashPassword, verifyPassword } from '../auth.ts'
+import {
+  createSession,
+  destroySession,
+  DUMMY_PASSWORD_HASH,
+  hashPassword,
+  toAuthUser,
+  verifyPassword,
+  type AuthUser,
+} from '../auth.ts'
+import { config } from '../config.ts'
 import { getOne, nowIso, run, type UserRow } from '../db.ts'
 import { HttpError } from '../lib.ts'
-import { toPublicUser } from '../serialize.ts'
+import { welcomeEmail } from './email-templates.ts'
+import { queueEmail } from './notification-service.ts'
 
 const emailSchema = z
   .string()
@@ -28,7 +38,7 @@ export const loginSchema = z.object({
 })
 
 export interface AuthResult {
-  user: ReturnType<typeof toPublicUser>
+  user: AuthUser
   token: string
   expiresAt: Date
 }
@@ -49,18 +59,27 @@ export function registerUser(data: z.infer<typeof registerSchema>): AuthResult {
 
   const session = createSession(id)
   const user = getOne<UserRow>('SELECT * FROM users WHERE id = ?', [id])
-  return { user: toPublicUser(user!), token: session.token, expiresAt: session.expiresAt }
+  queueEmail({
+    to: data.email,
+    ...welcomeEmail({ name: data.name, dashboardUrl: `${config.appUrl}/dashboard` }),
+  })
+  return { user: toAuthUser(user!), token: session.token, expiresAt: session.expiresAt }
 }
 
 /** Verify credentials and issue a new session. */
 export function authenticate(data: z.infer<typeof loginSchema>): AuthResult {
   const user = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [data.email])
-  if (!user || !verifyPassword(data.password, user.password_hash)) {
+  if (!user) {
+    // Burn the same CPU as a real password check to avoid a timing oracle.
+    verifyPassword(data.password, DUMMY_PASSWORD_HASH)
+    throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect email or password.')
+  }
+  if (!verifyPassword(data.password, user.password_hash)) {
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect email or password.')
   }
 
   const session = createSession(user.id)
-  return { user: toPublicUser(user), token: session.token, expiresAt: session.expiresAt }
+  return { user: toAuthUser(user), token: session.token, expiresAt: session.expiresAt }
 }
 
 /** Invalidate the current session identifier. */

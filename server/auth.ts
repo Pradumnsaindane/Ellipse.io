@@ -1,10 +1,22 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
+import { config } from './config.ts'
 import { getOne, nowIso, run, type UserRow } from './db.ts'
 import { HttpError } from './lib.ts'
 
 export const SESSION_COOKIE = 'ellipse_session'
-const SESSION_DAYS = 30
+const SESSION_DAYS = config.sessionDays
+
+/**
+ * Used when an email does not exist so login performs the same scrypt work
+ * either way. Without this, response timing leaks which emails are registered.
+ */
+const DUMMY_SALT = '00000000000000000000000000000000'
+export const DUMMY_PASSWORD_HASH = `${DUMMY_SALT}:${scryptSync(
+  'ellipse-dummy-password',
+  DUMMY_SALT,
+  64,
+).toString('hex')}`
 
 export interface AuthUser {
   id: string
@@ -54,9 +66,10 @@ export function setSessionCookie(res: Response, token: string, expiresAt: Date):
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: config.isProduction,
     expires: expiresAt,
     path: '/',
+    priority: 'high',
   })
 }
 
@@ -69,7 +82,13 @@ export function destroySession(token: string | undefined): void {
   run('DELETE FROM sessions WHERE id = ?', [hashToken(token)])
 }
 
-function toAuthUser(row: UserRow): AuthUser {
+/** Called on boot and hourly; keeps the sessions table bounded. */
+export function purgeExpiredSessions(): number {
+  const result = run('DELETE FROM sessions WHERE expires_at < ?', [nowIso()])
+  return Number(result.changes)
+}
+
+export function toAuthUser(row: UserRow): AuthUser {
   return {
     id: row.id,
     name: row.name,
@@ -91,8 +110,12 @@ export function attachUser(req: Request, _res: Response, next: NextFunction): vo
        WHERE s.id = ?`,
       [hashToken(token)],
     )
-    if (row && new Date(row.expires_at).getTime() > Date.now()) {
-      req.user = toAuthUser(row)
+    if (row) {
+      if (new Date(row.expires_at).getTime() > Date.now()) {
+        req.user = toAuthUser(row)
+      } else {
+        run('DELETE FROM sessions WHERE id = ?', [row.session_id])
+      }
     }
   }
   next()
