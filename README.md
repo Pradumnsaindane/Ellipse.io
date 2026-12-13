@@ -98,6 +98,8 @@ Also included: `/blog` with readable essay modals, a polite 404, accessible focu
 
 ## Architecture
 
+For a component-by-component mapping of the UI to endpoints, services, database writes, and state transitions, see **[docs/BACKEND-DESIGN.md](docs/BACKEND-DESIGN.md)**.
+
 ```
 src/
   components/
@@ -112,7 +114,9 @@ server/
   index.ts        Express app, security middleware, static serving
   db.ts           SQLite schema, helpers, transactions
   auth.ts         Sessions, scrypt hashing, auth middleware
-  routes/         auth, startups, dashboard, uploads
+  routes/         Thin controllers: auth, startups, dashboard, uploads
+  services/       Domain logic: auth, startups, dashboard, uploads
+  serialize.ts    DTOs: cents → amounts, owner joins, progress
   seed.ts         Deterministic demo data
   uploads/        Local upload storage (gitignored)
   data/           SQLite database (gitignored)

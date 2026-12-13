@@ -1,40 +1,35 @@
-import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { dirname, extname, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Router } from 'express'
 import multer from 'multer'
 import { requireAuth } from '../auth.ts'
 import { HttpError } from '../lib.ts'
+import {
+  assertAllowedUpload,
+  MAX_UPLOAD_BYTES,
+  uploadFilename,
+} from '../services/upload-service.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 export const uploadsDir = resolve(here, '..', 'uploads')
 mkdirSync(uploadsDir, { recursive: true })
 
-const allowed = new Map<string, string>([
-  ['image/png', '.png'],
-  ['image/jpeg', '.jpg'],
-  ['image/webp', '.webp'],
-  ['application/pdf', '.pdf'],
-])
-
 const storage = multer.diskStorage({
   destination: (_req, _file, callback) => callback(null, uploadsDir),
-  filename: (_req, file, callback) => {
-    const extension = allowed.get(file.mimetype) ?? extname(file.originalname) ?? ''
-    callback(null, `${randomUUID()}${extension}`)
-  },
+  filename: (_req, file, callback) => callback(null, uploadFilename(file.mimetype, file.originalname)),
 })
 
 const upload = multer({
   storage,
-  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
   fileFilter: (_req, file, callback) => {
-    if (!allowed.has(file.mimetype)) {
-      callback(new HttpError(400, 'INVALID_FILE', 'Upload a PNG, JPG, WebP, or PDF file.'))
-      return
+    try {
+      assertAllowedUpload(file.mimetype)
+      callback(null, true)
+    } catch (error) {
+      callback(error as Error)
     }
-    callback(null, true)
   },
 })
 

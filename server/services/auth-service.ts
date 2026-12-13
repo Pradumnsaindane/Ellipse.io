@@ -1,0 +1,69 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { createSession, destroySession, hashPassword, verifyPassword } from '../auth.ts'
+import { getOne, nowIso, run, type UserRow } from '../db.ts'
+import { HttpError } from '../lib.ts'
+import { toPublicUser } from '../serialize.ts'
+
+const emailSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(160)
+  .email('Enter a valid email address.')
+  .transform((value) => value.toLowerCase())
+
+export const registerSchema = z.object({
+  name: z.string().trim().min(2, 'Enter your name.').max(80),
+  email: emailSchema,
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters.')
+    .max(128, 'Password is too long.'),
+})
+
+export const loginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, 'Enter your password.').max(128),
+})
+
+export interface AuthResult {
+  user: ReturnType<typeof toPublicUser>
+  token: string
+  expiresAt: Date
+}
+
+/** Create a founder account and its first session. */
+export function registerUser(data: z.infer<typeof registerSchema>): AuthResult {
+  const existing = getOne<{ id: string }>('SELECT id FROM users WHERE email = ?', [data.email])
+  if (existing) {
+    throw new HttpError(409, 'EMAIL_TAKEN', 'An account with this email already exists.')
+  }
+
+  const id = `usr_${randomUUID()}`
+  run(
+    `INSERT INTO users (id, name, email, password_hash, avatar_url, bio, role, created_at)
+     VALUES (?, ?, ?, ?, NULL, NULL, 'founder', ?)`,
+    [id, data.name, data.email, hashPassword(data.password), nowIso()],
+  )
+
+  const session = createSession(id)
+  const user = getOne<UserRow>('SELECT * FROM users WHERE id = ?', [id])
+  return { user: toPublicUser(user!), token: session.token, expiresAt: session.expiresAt }
+}
+
+/** Verify credentials and issue a new session. */
+export function authenticate(data: z.infer<typeof loginSchema>): AuthResult {
+  const user = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [data.email])
+  if (!user || !verifyPassword(data.password, user.password_hash)) {
+    throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect email or password.')
+  }
+
+  const session = createSession(user.id)
+  return { user: toPublicUser(user), token: session.token, expiresAt: session.expiresAt }
+}
+
+/** Invalidate the current session identifier. */
+export function logoutUser(token: string | undefined): void {
+  destroySession(token)
+}
