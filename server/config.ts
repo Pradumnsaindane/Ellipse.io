@@ -25,6 +25,9 @@ const envSchema = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(1),
   SESSION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   SEED_DEMO_DATA: z.enum(['true', 'false']).optional(),
+  /** Auto-sign every visitor in as the demo founder; off by default in production. */
+  DEMO_MODE: z.enum(['true', 'false']).optional(),
+  DEMO_USER_EMAIL: z.string().trim().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   APP_VERSION: z.string().trim().default('0.2.0'),
 
@@ -58,6 +61,14 @@ if (!parsed.success) {
 
 const env = parsed.data
 const isProduction = env.NODE_ENV === 'production'
+const demoMode =
+  env.DEMO_MODE === undefined ? env.NODE_ENV === 'development' : env.DEMO_MODE === 'true'
+
+if (demoMode && isProduction) {
+  console.warn(
+    'DEMO_MODE=true in production: every visitor is signed in automatically and can change demo data. Disable it before accepting real users.',
+  )
+}
 
 function normalizeOrigin(value: string): string | null {
   try {
@@ -103,7 +114,7 @@ if (!isProduction) {
 const appUrl = configuredOrigins[0] ? normalizeOrigin(configuredOrigins[0]) : 'http://localhost:5173'
 
 const seedDemoData =
-  env.SEED_DEMO_DATA === undefined ? !isProduction : env.SEED_DEMO_DATA === 'true'
+  env.SEED_DEMO_DATA === undefined ? !isProduction || demoMode : env.SEED_DEMO_DATA === 'true'
 
 if (env.PAYMENTS_PROVIDER === 'stripe' && !env.STRIPE_SECRET_KEY) {
   console.warn('PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY; falling back to manual pledges.')
@@ -135,6 +146,8 @@ export const config = Object.freeze({
   databasePath: resolve(process.cwd(), env.DATABASE_PATH ?? 'server/data/ellipse.db'),
   uploadsDir: resolve(process.cwd(), env.UPLOAD_DIR ?? 'server/uploads'),
   seedDemoData,
+  demoMode,
+  demoUserEmail: (env.DEMO_USER_EMAIL || 'maya@ellipse.dev').toLowerCase(),
   logLevel: env.LOG_LEVEL,
   version: env.APP_VERSION,
   email: Object.freeze({

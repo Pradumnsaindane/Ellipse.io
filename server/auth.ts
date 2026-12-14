@@ -118,6 +118,17 @@ export function attachUser(req: Request, _res: Response, next: NextFunction): vo
       }
     }
   }
+
+  // Demo mode removes the login wall: visitors without a session act as the
+  // seeded founder. Any real session still wins, so auth keeps working when
+  // the flag is turned off.
+  if (!req.user && config.demoMode) {
+    const demo =
+      getOne<UserRow>('SELECT * FROM users WHERE email = ?', [config.demoUserEmail]) ??
+      getOne<UserRow>('SELECT * FROM users ORDER BY created_at ASC LIMIT 1')
+    if (demo) req.user = toAuthUser(demo)
+  }
+
   next()
 }
 

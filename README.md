@@ -40,6 +40,18 @@ All seeded accounts use the password **`Password123!`**.
 
 The login page also includes a one-click demo-account button. New accounts can be created from `/signup`.
 
+### Demo mode
+
+Development runs with `DEMO_MODE=true`: every visitor is automatically signed in
+as **Maya Chen**, so `/dashboard`, `/publish`, funding, and help requests work
+without a login. `/login` and `/signup` redirect to the dashboard, and the header
+shows a “Demo account” label instead of sign-out.
+
+Set `DEMO_MODE=false` to restore the normal login wall. Production defaults to
+`false`; enabling it there logs a startup warning because every visitor can
+change the demo data. With demo mode on and an empty database, demo data is
+seeded automatically.
+
 ### Scripts
 
 | Command | Description |
@@ -67,6 +79,8 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `DATABASE_PATH` | `server/data/ellipse.db` | SQLite file |
 | `UPLOAD_DIR` | `server/uploads` | Local upload directory |
 | `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Never seed demo accounts into production |
+| `DEMO_MODE` | `true` in dev, `false` in prod | Auto-sign visitors in as the demo founder (no login wall) |
+| `DEMO_USER_EMAIL` | `maya@ellipse.dev` | Account used by demo mode |
 | `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `CDN_BASE_URL` | — | Switches uploads from local disk to R2/S3 |
 | `SENTRY_DSN` / `VITE_SENTRY_DSN` | — | Server and browser error reporting |
@@ -240,16 +254,16 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 
 ```bash
 npm run build   # frontend + server type-check, production bundle
-npm test        # 15 integration/unit tests against a throwaway database
+npm test        # 17 integration/unit tests against a throwaway database
 npm run lint
 ```
 
 The suite covers health/readiness, registration and duplicate email, session
-cookies and rotation, draft privacy, publishing, funding transaction + idempotent
-replay + self-funding rejection, help requests, dashboard aggregation, search
-escaping, upload content spoofing, object-storage key generation, Turnstile’s
-missing-token rejection, origin rejection, logout revocation, audit writes, and
-the shared 404 envelope.
+cookies and rotation, demo-mode auto sign-in and dashboard access, draft privacy,
+publishing, funding transaction + idempotent replay + self-funding rejection,
+help requests, dashboard aggregation, search escaping, upload content spoofing,
+object-storage key generation, Turnstile’s missing-token rejection, origin
+rejection, logout revocation, audit writes, and the shared 404 envelope.
 
 ## Notes
 

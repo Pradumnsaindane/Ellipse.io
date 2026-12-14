@@ -4,6 +4,8 @@ import type { User } from './types'
 export interface AuthContextValue {
   user: User | null
   loading: boolean
+  /** True when the API auto-signs visitors in as the demo founder. */
+  demoMode: boolean
   login: (email: string, password: string, turnstileToken?: string) => Promise<User>
   register: (
     name: string,

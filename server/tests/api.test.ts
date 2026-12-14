@@ -13,6 +13,7 @@ import { after, test } from 'node:test'
 process.env.NODE_ENV = 'test'
 process.env.DATABASE_PATH = join(tmpdir(), `ellipse-api-${randomUUID()}.db`)
 process.env.SEED_DEMO_DATA = 'false'
+process.env.DEMO_MODE = 'false'
 process.env.APP_ORIGIN = 'http://localhost:5173'
 process.env.LOG_LEVEL = 'error'
 

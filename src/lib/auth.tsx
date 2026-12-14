@@ -6,13 +6,16 @@ import type { User } from './types'
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  const [demoMode, setDemoMode] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
       const result = await api.me()
       setUser(result.user)
+      setDemoMode(result.demoMode)
     } catch {
       setUser(null)
+      setDemoMode(false)
     } finally {
       queueMicrotask(() => setLoading(false))
     }
@@ -52,8 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo(
-    () => ({ user, loading, login, register, logout, refresh }),
-    [user, loading, login, register, logout, refresh],
+    () => ({ user, loading, demoMode, login, register, logout, refresh }),
+    [user, loading, demoMode, login, register, logout, refresh],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

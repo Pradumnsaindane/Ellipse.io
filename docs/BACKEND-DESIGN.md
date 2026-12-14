@@ -211,6 +211,7 @@ stateDiagram-v2
 - Session token: 32 random bytes, base64url; only its SHA-256 hash is stored in `sessions`.
 - Cookie: `HttpOnly`, `SameSite=Lax`, `Secure` in production, 30-day expiry.
 - `attachUser` runs on every request; `requireAuth` guards all write routes and the dashboard.
+- With `DEMO_MODE=true`, `attachUser` falls back to the seeded founder (`DEMO_USER_EMAIL`) when there is no valid session. The dashboard and every write work without a login; a real session still takes precedence. Development defaults to true, production to false.
 - Auth endpoints have a stricter rate limit (30 / 15 min) than the general API (600 / 15 min).
 
 ---
@@ -387,11 +388,11 @@ the one-time token is excluded from idempotency hashes so retries still replay.
 ### 8.9 Tests
 
 `npm test` starts the real Express app on an ephemeral port against a throwaway
-SQLite file and covers auth, draft privacy, publishing, funding transaction +
-idempotency + self-funding rejection, help requests, dashboard aggregation,
-search escaping, upload spoofing, origin rejection, logout revocation, audit
-writes, the 404 envelope, object-storage key generation, and Turnstile’s
-missing-token rejection.
+SQLite file and covers auth, demo-mode auto sign-in, draft privacy, publishing,
+funding transaction + idempotency + self-funding rejection, help requests,
+dashboard aggregation, search escaping, upload spoofing, origin rejection,
+logout revocation, audit writes, the 404 envelope, object-storage key
+generation, and Turnstile’s missing-token rejection.
 
 ---
 

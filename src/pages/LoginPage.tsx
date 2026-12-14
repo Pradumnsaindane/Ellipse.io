@@ -1,20 +1,23 @@
 import { ArrowRight, LockKeyhole, Mail } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AuthLayout } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Input'
+import { PageSpinner } from '@/components/ui/Skeleton'
 import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useAuth } from '@/lib/auth-context'
 
 export default function LoginPage() {
   usePageTitle('Log in')
-  const { login } = useAuth()
+  const { login, user, loading } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const next = params.get('next') || '/dashboard'
+  const requestedNext = params.get('next')
+  const next =
+    requestedNext && /^\/(?!\/|\\)/.test(requestedNext) ? requestedNext : '/dashboard'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -47,6 +50,19 @@ export default function LoginPage() {
     setEmail('maya@ellipse.dev')
     setPassword('Password123!')
     setError(null)
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-white">
+        <PageSpinner />
+      </div>
+    )
+  }
+
+  // In demo mode the API already returns a user, so this route is a no-op.
+  if (user) {
+    return <Navigate to={next} replace />
   }
 
   return (

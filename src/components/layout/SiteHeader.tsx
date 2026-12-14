@@ -33,7 +33,7 @@ const pageItems = [
 ]
 
 export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app' }) {
-  const { user, logout } = useAuth()
+  const { user, logout, demoMode } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -175,13 +175,19 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
                     >
                       <PlusCircle className="size-4" /> Publish a startup
                     </Link>
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-red-600 hover:bg-red-50"
-                    >
-                      <LogOut className="size-4" /> Sign out
-                    </button>
+                    {demoMode ? (
+                      <p className="mt-1 border-t border-line px-3 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
+                        Demo account
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-red-600 hover:bg-red-50"
+                      >
+                        <LogOut className="size-4" /> Sign out
+                      </button>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -249,13 +255,19 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
                   >
                     <PlusCircle className="size-4" /> Publish a startup
                   </Link>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50"
-                  >
-                    <LogOut className="size-4" /> Sign out
-                  </button>
+                  {demoMode ? (
+                    <p className="py-2 text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
+                      Demo account
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                    >
+                      <LogOut className="size-4" /> Sign out
+                    </button>
+                  )}
                 </>
               ) : (
                 <>

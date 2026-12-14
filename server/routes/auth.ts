@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { clearSessionCookie, SESSION_COOKIE, setSessionCookie } from '../auth.ts'
+import { config } from '../config.ts'
 import { parseBody } from '../lib.ts'
 import { auditContext, recordAudit } from '../services/audit-service.ts'
 import {
@@ -70,5 +71,5 @@ authRouter.post('/logout', (req, res) => {
 })
 
 authRouter.get('/me', (req, res) => {
-  res.json({ user: req.user })
+  res.json({ user: req.user, demoMode: config.demoMode })
 })

@@ -1,20 +1,23 @@
 import { ArrowRight, LockKeyhole, Mail, UserRound } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AuthLayout } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Input'
+import { PageSpinner } from '@/components/ui/Skeleton'
 import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useAuth } from '@/lib/auth-context'
 
 export default function SignupPage() {
   usePageTitle('Create an account')
-  const { register } = useAuth()
+  const { register, user, loading } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const next = params.get('next') || '/dashboard'
+  const requestedNext = params.get('next')
+  const next =
+    requestedNext && /^\/(?!\/|\\)/.test(requestedNext) ? requestedNext : '/dashboard'
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -47,6 +50,19 @@ export default function SignupPage() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-white">
+        <PageSpinner />
+      </div>
+    )
+  }
+
+  // Accounts are unnecessary in demo mode; the API already signed the visitor in.
+  if (user) {
+    return <Navigate to={next} replace />
   }
 
   return (
