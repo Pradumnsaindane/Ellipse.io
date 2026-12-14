@@ -9,6 +9,7 @@ import {
   registerSchema,
   registerUser,
 } from '../services/auth-service.ts'
+import { verifyTurnstile } from '../services/turnstile-service.ts'
 
 export const authRouter = Router()
 
@@ -17,8 +18,9 @@ authRouter.use((_req, res, next) => {
   next()
 })
 
-authRouter.post('/register', (req, res) => {
+authRouter.post('/register', async (req, res) => {
   const data = parseBody(registerSchema, req.body)
+  await verifyTurnstile(data.turnstileToken, req.ip)
   const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
   const result = registerUser(data)
   if (previous) logoutUser(previous)
@@ -35,8 +37,9 @@ authRouter.post('/register', (req, res) => {
   res.status(201).json({ user: result.user })
 })
 
-authRouter.post('/login', (req, res) => {
+authRouter.post('/login', async (req, res) => {
   const data = parseBody(loginSchema, req.body)
+  await verifyTurnstile(data.turnstileToken, req.ip)
   const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
   const result = authenticate(data)
   if (previous) logoutUser(previous)

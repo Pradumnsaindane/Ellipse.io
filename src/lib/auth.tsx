@@ -24,17 +24,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh()
   }, [refresh])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const result = await api.login(email, password)
-    setUser(result.user)
-    return result.user
-  }, [])
+  const login = useCallback(
+    async (email: string, password: string, turnstileToken?: string) => {
+      const result = await api.login(email, password, turnstileToken)
+      setUser(result.user)
+      return result.user
+    },
+    [],
+  )
 
-  const register = useCallback(async (name: string, email: string, password: string) => {
-    const result = await api.register(name, email, password)
-    setUser(result.user)
-    return result.user
-  }, [])
+  const register = useCallback(
+    async (name: string, email: string, password: string, turnstileToken?: string) => {
+      const result = await api.register(name, email, password, turnstileToken)
+      setUser(result.user)
+      return result.user
+    },
+    [],
+  )
 
   const logout = useCallback(async () => {
     try {

@@ -8,6 +8,10 @@ You only need keys when a capability moves from “demo” to “production.” 
 document lists them in the order they should be added, the exact variables, and
 where each one plugs into the code.
 
+Already wired and env-gated: Resend email, Cloudflare R2 / S3 uploads, Sentry
+error monitoring, and Cloudflare Turnstile. Each one stays off until its
+variables are present, so the app runs without any keys.
+
 > Never commit `.env`. Use your host’s secret manager (Render/Fly/Railway
 > secrets, AWS Secrets Manager, Doppler, or 1Password Environments).
 
@@ -54,42 +58,91 @@ Postmark (best deliverability), Amazon SES (cheapest at scale), SendGrid.
 
 ### 3. Object storage — Cloudflare R2 (recommended) or AWS S3
 
-Local `server/uploads` is fine for development but does not survive container
-restarts and cannot be shared across instances.
+**Wired:** `server/services/storage-service.ts` writes to R2/S3 when all five
+values are set, otherwise to local `server/uploads`. The API still validates the
+MIME type, magic bytes, and 8 MB limit before any bytes leave the process.
+
+1. Cloudflare dashboard → **R2** → **Create bucket** (for example
+   `ellipse-uploads`).
+2. **Manage R2 API Tokens** → **Create API token** with *Object Read & Write*
+   limited to that bucket. Copy the access key id and secret (shown once).
+3. Bucket → **Settings** → **Public access** → connect a **custom domain** such
+   as `cdn.ellipse.io`. The `r2.dev` URL is rate-limited and not for production.
+4. Paste the values into `.env` (or your host’s secret manager) and restart.
 
 | Variable | Notes |
 | --- | --- |
-| `S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com` | R2 endpoint |
-| `S3_BUCKET=ellipse-uploads` | private bucket + public CDN path |
+| `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` | R2 endpoint, no bucket in the path |
+| `S3_REGION=auto` | required by R2; use the real region for AWS S3 |
+| `S3_BUCKET=ellipse-uploads` | bucket name |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | R2 API token |
-| `CDN_BASE_URL=https://cdn.ellipse.io` | public asset origin |
+| `S3_FORCE_PATH_STYLE=true` | R2 uses path-style; set `false` for AWS S3 |
+| `CDN_BASE_URL=https://cdn.ellipse.io` | public origin for returned URLs |
 
-**Integration seam:** replace the `writeFile` in `server/routes/uploads.ts` with
-a presigned `PUT` URL or a server-side `PutObjectCommand`. Keep the same MIME,
-8 MB, UUID-filename, and magic-byte checks.
+Uploads are server-side `PutObjectCommand` calls, so the bucket needs **no CORS
+policy** for the web app. Objects are written under `uploads/YYYY/MM/` with
+immutable cache headers. Pitch decks are served as attachments.
+
+A partial configuration logs a startup warning and keeps using local disk rather
+than silently splitting files between backends.
 
 ### 4. Error monitoring — Sentry
 
+**Wired:** `server/instrument.ts` initialises `server/monitoring.ts` before
+Express loads; unhandled 5xx errors, rejected promises, and crashes are captured
+with request id, method, path, and user id. The frontend lazily loads
+`@sentry/react` only when a DSN exists, so anonymous visitors download no
+monitoring code. The production CSP already allows Sentry ingest.
+
+1. Create an organisation at https://sentry.io/signup/.
+2. Create a **Node.js / Express** project for the API and a **React** project
+   for the browser. They can live in the same organisation.
+3. Open each project → **Settings → Client Keys (DSN)** and copy the DSN.
+4. Add both DSNs, then rebuild the frontend so Vite bakes in the public one.
+
 | Variable | Notes |
 | --- | --- |
-| `SENTRY_DSN=https://...` | server project |
-| `VITE_SENTRY_DSN=https://...` | browser project |
+| `SENTRY_DSN=https://...` | server only |
+| `SENTRY_ENVIRONMENT=production` | defaults to `NODE_ENV` |
+| `SENTRY_TRACES_SAMPLE_RATE=0.1` | 0–1; start at 10% |
+| `VITE_SENTRY_DSN=https://...` | public browser DSN |
+| `VITE_SENTRY_ENVIRONMENT=production` | defaults to the Vite mode |
+| `VITE_SENTRY_TRACES_SAMPLE_RATE=0.1` | 0–1 |
 
-`npm i @sentry/node`, initialise before `createApp()`, and pass
-`Sentry.Handlers.errorHandler()` after the existing `errorHandler` (or capture
-inside it with `Sentry.captureException(error)`).
+Sentry events never include request bodies, cookies, or passwords. Do not enable
+`sendDefaultPii`. `flushMonitoring()` drains queued events during graceful
+shutdown (2 s cap) so a deploy does not drop the final errors.
 
 ### 5. Bot protection — Cloudflare Turnstile
 
-Signup, login, funding, and help forms are the abuse targets.
+**Wired:** the server verifies tokens for registration, login, funding
+commitments, and help requests via `server/services/turnstile-service.ts`. The
+widget lives in `src/components/ui/Turnstile.tsx`. Missing tokens return
+`CAPTCHA_REQUIRED`, rejected tokens `CAPTCHA_FAILED`, and a Cloudflare outage
+fails closed with `CAPTCHA_UNAVAILABLE` (503) instead of letting traffic through.
+IP rate limits remain the first line of defence.
+
+1. Cloudflare dashboard → **Turnstile** → **Add site**.
+2. Add hostnames: `localhost` for development, plus `ellipse.io` and
+   `www.ellipse.io` for production. Widget mode **Managed** is a good default.
+3. Copy the **Site Key** and **Secret Key**.
 
 | Variable | Notes |
 | --- | --- |
 | `TURNSTILE_SECRET_KEY=...` | server verification |
-| `VITE_TURNSTILE_SITE_KEY=...` | widget |
+| `VITE_TURNSTILE_SITE_KEY=...` | public widget key |
 
-Verify the token in the auth/funding/help routes before the service call. Keep
-the existing IP rate limits as the first line of defence.
+Set both or neither. If the secret is set without the site key, the server will
+demand a token that no widget can produce. For local testing, Cloudflare’s
+always-pass keys are:
+
+```
+VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET_KEY=1x000000000000000000000000000000AA
+```
+
+Never use test keys in production. Turnstile tokens are single-use; the UI
+resets the widget after any failed submit.
 
 ### 6. Domain, DNS, and TLS
 

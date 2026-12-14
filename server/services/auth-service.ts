@@ -23,6 +23,9 @@ const emailSchema = z
   .email('Enter a valid email address.')
   .transform((value) => value.toLowerCase())
 
+/** Optional so local development works without a Turnstile secret. */
+const turnstileToken = z.string().trim().max(4096).optional()
+
 export const registerSchema = z.object({
   name: z.string().trim().min(2, 'Enter your name.').max(80),
   email: emailSchema,
@@ -30,11 +33,13 @@ export const registerSchema = z.object({
     .string()
     .min(8, 'Password must be at least 8 characters.')
     .max(128, 'Password is too long.'),
+  turnstileToken,
 })
 
 export const loginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1, 'Enter your password.').max(128),
+  turnstileToken,
 })
 
 export interface AuthResult {

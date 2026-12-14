@@ -68,12 +68,19 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `UPLOAD_DIR` | `server/uploads` | Local upload directory |
 | `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Never seed demo accounts into production |
 | `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `CDN_BASE_URL` | — | Switches uploads from local disk to R2/S3 |
+| `SENTRY_DSN` / `VITE_SENTRY_DSN` | — | Server and browser error reporting |
+| `TURNSTILE_SECRET_KEY` / `VITE_TURNSTILE_SITE_KEY` | — | CAPTCHA on auth, funding, and help forms |
 
 `APP_ORIGIN` is required when `NODE_ENV=production`, so a deployed instance cannot silently accept cross-site mutations.
 
 ### Third-party keys
 
-None are required to run the product. The exact keys to add before launch — payments, email, storage, monitoring, CAPTCHA — are documented with env vars and integration seams in **[docs/API-KEYS.md](docs/API-KEYS.md)**.
+None are required to run the product. Email, R2 storage, Sentry, and Turnstile are
+already wired and stay disabled until their variables are present. Payments
+remain manual pledges. Setup steps, exact variables, and test keys are in
+**[docs/API-KEYS.md](docs/API-KEYS.md)**. Nothing in `.env` is exposed to the
+browser except `VITE_*` values.
 
 ---
 
@@ -136,6 +143,8 @@ src/
   assets/         Landing imagery, people photos, logo
 server/
   index.ts        Bootstrap: migrations, seed, listen, janitors, graceful shutdown
+  instrument.ts   Sentry bootstrap, imported before every other module
+  monitoring.ts   Error capture + shutdown flush (no-op without a DSN)
   app.ts          Express composition: security, limits, routes, static, errors
   config.ts       Environment parsing + validation (Zod), origin allowlist
   http.ts         Request ids, structured access logs, origin guard, error mapper
@@ -143,11 +152,11 @@ server/
   db.ts           Versioned migrations, prepared helpers, WAL transactions
   auth.ts         Sessions, scrypt hashing, auth middleware, session purge
   routes/         Thin controllers: auth, startups, dashboard, uploads
-  services/       Domain logic, idempotency, audit trail, email outbox
+  services/       Domain logic, idempotency, audit, email outbox, R2, Turnstile
   serialize.ts    DTOs: cents → amounts, owner joins, progress
-  tests/          HTTP integration suite (node:test)
+  tests/          HTTP + integration unit suite (node:test)
   seed.ts         Deterministic demo data
-  uploads/        Local upload storage (gitignored)
+  uploads/        Local upload fallback (gitignored)
   data/           SQLite database (gitignored)
 ```
 
@@ -203,6 +212,9 @@ Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the sa
 - Global API rate limit plus a stricter auth limiter; reads of `/auth/me` are exempt
 - Ownership checks on update, delete, and draft access
 - Upload MIME allowlist, magic-byte content checks, and an 8 MB limit; PDFs are served as attachments
+- R2/S3 uploads only after validation, with date-prefixed immutable keys and a local fallback for development
+- Turnstile CAPTCHA on registration, login, funding, and help; verification fails closed during a provider outage
+- Sentry captures unexpected 5xx errors with a request id but never request bodies, cookies, or passwords
 - Idempotency keys for funding and help; audit trail for security-relevant actions
 - No secrets are stored in the frontend bundle
 
@@ -216,7 +228,7 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 2. **PostgreSQL** — replace `node:sqlite` with Postgres (pgBouncer in transaction mode). The existing schema and indexes translate directly; add read replicas for explore/profile traffic and route writes to the primary.
 3. **Keyset pagination + search** — switch `/api/startups` from `LIMIT/OFFSET` to cursor pagination and add a dedicated search service (Typesense, Meilisearch, or OpenSearch) for full-text and faceted discovery.
 4. **Caching** — Redis for session lookups, category counts, homepage strips, and short-lived explore feeds. Add HTTP cache headers / a CDN for public profiles and marketing pages.
-5. **Media** — move uploads to S3/R2, serve through a CDN, and use signed URLs for pitch decks. Run image transformations at the edge.
+5. **Media** — R2/S3 uploads and CDN URLs are already wired. Add signed URLs for private pitch decks, image transformations at the edge, and a lifecycle rule for orphaned uploads.
 6. **Funding write path** — idempotency keys, a single transaction, and an audit row are already in place for pledges. Add a payment provider + webhook, a queue for settlement, and a double-entry ledger before moving real money (see [docs/API-KEYS.md](docs/API-KEYS.md)).
 7. **Read models** — materialize “trending” and category feeds; compute totals from the ledger into a `startup_stats` table or cache rather than scanning `funding` on every request.
 8. **Observability** — structured JSON logs, request ids, readiness checks, and audit events already ship. Add OpenTelemetry traces, RED/USE metrics, error tracking, and alerting on auth failures, funding spikes, and p95 latency.
@@ -228,11 +240,16 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 
 ```bash
 npm run build   # frontend + server type-check, production bundle
-npm test        # 12 HTTP integration tests against a throwaway database
+npm test        # 15 integration/unit tests against a throwaway database
 npm run lint
 ```
 
-The integration suite covers health/readiness, registration and duplicate email, session cookies and rotation, draft privacy, publishing, funding transaction + idempotent replay + self-funding rejection, help requests, dashboard aggregation, search escaping, upload content spoofing, origin rejection, logout revocation, audit writes, and the shared 404 envelope.
+The suite covers health/readiness, registration and duplicate email, session
+cookies and rotation, draft privacy, publishing, funding transaction + idempotent
+replay + self-funding rejection, help requests, dashboard aggregation, search
+escaping, upload content spoofing, object-storage key generation, Turnstile’s
+missing-token rejection, origin rejection, logout revocation, audit writes, and
+the shared 404 envelope.
 
 ## Notes
 

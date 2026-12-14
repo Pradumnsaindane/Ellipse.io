@@ -25,11 +25,17 @@ function securityHeaders() {
       ? {
           directives: {
             defaultSrc: ["'self'"],
-            scriptSrc: ["'self'"],
+            // Turnstile renders an iframe and calls its verification endpoint.
+            scriptSrc: ["'self'", 'https://challenges.cloudflare.com'],
             styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
             imgSrc: ["'self'", 'data:', 'https:'],
             fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
-            connectSrc: ["'self'"],
+            connectSrc: [
+              "'self'",
+              'https://challenges.cloudflare.com',
+              ...(config.sentry.dsn ? ['https://*.sentry.io'] : []),
+            ],
+            frameSrc: ['https://challenges.cloudflare.com'],
             objectSrc: ["'none'"],
             frameAncestors: ["'none'"],
             baseUri: ["'self'"],

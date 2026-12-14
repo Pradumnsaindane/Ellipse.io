@@ -9,6 +9,7 @@ import type {
   UploadResult,
   User,
 } from './types'
+import { captureException } from './monitoring'
 
 export class ApiError extends Error {
   status: number
@@ -48,12 +49,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!response.ok) {
     const body = payload as ApiErrorBody | null
-    throw new ApiError(
+    const error = new ApiError(
       response.status,
       body?.error?.code ?? 'REQUEST_FAILED',
       body?.error?.message ?? 'Something went wrong. Please try again.',
       body?.error?.details,
     )
+    if (response.status >= 500) captureException(error)
+    throw error
   }
 
   return payload as T
@@ -79,15 +82,15 @@ function idempotencyHeader(): Record<string, string> {
 
 export const api = {
   me: () => request<{ user: User | null }>('/auth/me'),
-  login: (email: string, password: string) =>
+  login: (email: string, password: string, turnstileToken?: string) =>
     request<{ user: User }>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, turnstileToken }),
     }),
-  register: (name: string, email: string, password: string) =>
+  register: (name: string, email: string, password: string, turnstileToken?: string) =>
     request<{ user: User }>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ name, email, password, turnstileToken }),
     }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
@@ -117,7 +120,7 @@ export const api = {
     }),
   deleteStartup: (id: string) =>
     request<{ ok: boolean }>(`/startups/${id}`, { method: 'DELETE' }),
-  fundStartup: (id: string, amount: number, message: string) =>
+  fundStartup: (id: string, amount: number, message: string, turnstileToken?: string) =>
     request<{
       pledge: { id: string; amount: number; createdAt: string }
       funded: number
@@ -126,11 +129,11 @@ export const api = {
     }>(`/startups/${id}/fund`, {
       method: 'POST',
       headers: idempotencyHeader(),
-      body: JSON.stringify({ amount, message }),
+      body: JSON.stringify({ amount, message, turnstileToken }),
     }),
   requestHelp: (
     id: string,
-    input: { kind: string; message: string; contactEmail: string },
+    input: { kind: string; message: string; contactEmail: string; turnstileToken?: string },
   ) =>
     request<{ request: { id: string; kind: string; status: string; createdAt: string } }>(
       `/startups/${id}/help`,

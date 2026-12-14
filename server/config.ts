@@ -34,6 +34,20 @@ const envSchema = z.object({
   PAYMENTS_PROVIDER: z.enum(['manual', 'stripe']).default('manual'),
   STRIPE_SECRET_KEY: z.string().trim().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().trim().optional(),
+
+  SENTRY_DSN: z.string().trim().optional(),
+  SENTRY_ENVIRONMENT: z.string().trim().optional(),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+
+  S3_ENDPOINT: z.string().trim().optional(),
+  S3_REGION: z.string().trim().optional(),
+  S3_BUCKET: z.string().trim().optional(),
+  S3_ACCESS_KEY_ID: z.string().trim().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().trim().optional(),
+  S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('true'),
+  CDN_BASE_URL: z.string().trim().optional(),
+
+  TURNSTILE_SECRET_KEY: z.string().trim().optional(),
 })
 
 const parsed = envSchema.safeParse(process.env)
@@ -95,6 +109,20 @@ if (env.PAYMENTS_PROVIDER === 'stripe' && !env.STRIPE_SECRET_KEY) {
   console.warn('PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY; falling back to manual pledges.')
 }
 
+const storageFields = [
+  env.S3_ENDPOINT,
+  env.S3_BUCKET,
+  env.S3_ACCESS_KEY_ID,
+  env.S3_SECRET_ACCESS_KEY,
+  env.CDN_BASE_URL,
+]
+const storageEnabled = storageFields.every(Boolean)
+if (!storageEnabled && storageFields.some(Boolean)) {
+  console.warn(
+    'Object storage is partially configured. Set S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and CDN_BASE_URL together; using local disk.',
+  )
+}
+
 export const config = Object.freeze({
   env: env.NODE_ENV,
   isProduction,
@@ -117,6 +145,24 @@ export const config = Object.freeze({
     provider: env.STRIPE_SECRET_KEY ? env.PAYMENTS_PROVIDER : 'manual',
     stripeSecretKey: env.STRIPE_SECRET_KEY,
     stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
+  }),
+  sentry: Object.freeze({
+    dsn: env.SENTRY_DSN || undefined,
+    environment: env.SENTRY_ENVIRONMENT || env.NODE_ENV,
+    tracesSampleRate: env.SENTRY_TRACES_SAMPLE_RATE,
+  }),
+  storage: Object.freeze({
+    enabled: storageEnabled,
+    endpoint: env.S3_ENDPOINT,
+    region: env.S3_REGION || 'auto',
+    bucket: env.S3_BUCKET,
+    accessKeyId: env.S3_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
+    cdnBaseUrl: (env.CDN_BASE_URL ?? '').replace(/\/+$/, ''),
+  }),
+  turnstile: Object.freeze({
+    secretKey: env.TURNSTILE_SECRET_KEY || undefined,
   }),
 })
 

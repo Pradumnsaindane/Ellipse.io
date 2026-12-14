@@ -18,6 +18,7 @@ import {
   updateStartup,
   updateStartupSchema,
 } from '../services/startup-service.ts'
+import { verifyTurnstile } from '../services/turnstile-service.ts'
 
 export const startupsRouter = Router()
 
@@ -89,19 +90,23 @@ startupsRouter.delete('/:id', requireAuth, (req, res) => {
   res.json({ ok: true })
 })
 
-startupsRouter.post('/:id/fund', requireAuth, (req, res) => {
+startupsRouter.post('/:id/fund', requireAuth, async (req, res) => {
   const user = authUser(req)
   const startupId = param(req.params.id)
   const data = parseBody(fundSchema, req.body)
+  await verifyTurnstile(data.turnstileToken, req.ip)
+
+  // The one-time CAPTCHA token must not be part of the idempotency hash.
+  const payload = { amount: data.amount, message: data.message }
 
   const result = withIdempotency({
     userId: user.id,
     scope: `startup:${startupId}:fund`,
     key: parseIdempotencyKey(req.get('idempotency-key')),
-    payload: data,
+    payload,
     execute: () => ({
       status: 201,
-      body: recordFunding(startupId, user.id, data),
+      body: recordFunding(startupId, user.id, payload),
     }),
   })
 
@@ -113,7 +118,7 @@ startupsRouter.post('/:id/fund', requireAuth, (req, res) => {
       action: 'funding.committed',
       entityType: 'startup',
       entityId: startupId,
-      metadata: { amount: data.amount, pledgeId: result.body.pledge.id },
+      metadata: { amount: payload.amount, pledgeId: result.body.pledge.id },
       context: auditContext(req),
     })
   }
@@ -121,19 +126,26 @@ startupsRouter.post('/:id/fund', requireAuth, (req, res) => {
   res.status(result.status).json(result.body)
 })
 
-startupsRouter.post('/:id/help', requireAuth, (req, res) => {
+startupsRouter.post('/:id/help', requireAuth, async (req, res) => {
   const user = authUser(req)
   const startupId = param(req.params.id)
   const data = parseBody(helpSchema, req.body)
+  await verifyTurnstile(data.turnstileToken, req.ip)
+
+  const payload = {
+    kind: data.kind,
+    message: data.message,
+    contactEmail: data.contactEmail,
+  }
 
   const result = withIdempotency({
     userId: user.id,
     scope: `startup:${startupId}:help`,
     key: parseIdempotencyKey(req.get('idempotency-key')),
-    payload: data,
+    payload,
     execute: () => ({
       status: 201,
-      body: { request: requestHelp(startupId, user.id, data) },
+      body: { request: requestHelp(startupId, user.id, payload) },
     }),
   })
 
@@ -145,7 +157,7 @@ startupsRouter.post('/:id/help', requireAuth, (req, res) => {
       action: 'help.requested',
       entityType: 'startup',
       entityId: startupId,
-      metadata: { kind: data.kind, requestId: result.body.request.id },
+      metadata: { kind: payload.kind, requestId: result.body.request.id },
       context: auditContext(req),
     })
   }

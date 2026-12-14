@@ -161,12 +161,14 @@ export const fundSchema = z.object({
     .min(10, 'Minimum investment is $10.')
     .max(10_000_000, 'That amount is too large.'),
   message: z.string().trim().max(500).optional().or(z.literal('')),
+  turnstileToken: z.string().trim().max(4096).optional(),
 })
 
 export const helpSchema = z.object({
   kind: z.enum(['mentorship', 'partnership', 'hiring', 'customers', 'other']),
   message: z.string().trim().min(10, 'Tell the founder how you can help.').max(2000),
   contactEmail: z.string().trim().email('Enter a valid contact email.').max(160),
+  turnstileToken: z.string().trim().max(4096).optional(),
 })
 
 type StartupWithOwner = StartupRow & Record<string, unknown>

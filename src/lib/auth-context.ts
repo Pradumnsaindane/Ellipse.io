@@ -4,8 +4,13 @@ import type { User } from './types'
 export interface AuthContextValue {
   user: User | null
   loading: boolean
-  login: (email: string, password: string) => Promise<User>
-  register: (name: string, email: string, password: string) => Promise<User>
+  login: (email: string, password: string, turnstileToken?: string) => Promise<User>
+  register: (
+    name: string,
+    email: string,
+    password: string,
+    turnstileToken?: string,
+  ) => Promise<User>
   logout: () => Promise<void>
   refresh: () => Promise<void>
 }

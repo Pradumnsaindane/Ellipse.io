@@ -345,7 +345,9 @@ test('uploads reject spoofed content and accept real images', async () => {
   const acceptedBody = (await accepted.json()) as Record<string, unknown>
   const url = field<string>(acceptedBody, 'file', 'url')
   assert.match(url, /^\/uploads\/[a-f0-9-]+\.png$/)
-  rmSync(join(config.uploadsDir, url.replace('/uploads/', '')), { force: true })
+  if (url.startsWith('/uploads/')) {
+    rmSync(join(config.uploadsDir, url.replace('/uploads/', '')), { force: true })
+  }
 })
 
 test('mutations from an unknown browser origin are rejected', async () => {

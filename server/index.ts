@@ -1,8 +1,10 @@
+import './instrument.ts'
 import { purgeExpiredSessions } from './auth.ts'
 import { createApp } from './app.ts'
 import { config } from './config.ts'
 import { db } from './db.ts'
 import { log } from './logger.ts'
+import { captureException, flushMonitoring } from './monitoring.ts'
 import { seedIfEmpty } from './seed.ts'
 import { runMaintenance } from './services/maintenance-service.ts'
 import { startOutboxWorker } from './services/notification-service.ts'
@@ -85,8 +87,10 @@ function shutdown(signal: string, exitCode = 0): void {
     } catch {
       // Already closed.
     }
-    log('info', 'shutdown_complete', { signal })
-    process.exit(exitCode)
+    void flushMonitoring().finally(() => {
+      log('info', 'shutdown_complete', { signal })
+      process.exit(exitCode)
+    })
   })
 }
 
@@ -96,8 +100,10 @@ process.on('unhandledRejection', (reason) => {
   log('error', 'unhandled_rejection', {
     error: reason instanceof Error ? (reason.stack ?? reason.message) : String(reason),
   })
+  captureException(reason, { path: 'unhandledRejection' })
 })
 process.on('uncaughtException', (error) => {
   log('error', 'uncaught_exception', { error: error.stack ?? error.message })
+  captureException(error, { path: 'uncaughtException' })
   shutdown('uncaughtException', 1)
 })

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { AuthLayout } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Input'
+import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useAuth } from '@/lib/auth-context'
 
@@ -18,17 +19,25 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaKey, setCaptchaKey] = useState(0)
+
+  const resetCaptcha = () => {
+    setCaptchaToken(null)
+    setCaptchaKey((value) => value + 1)
+  }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     setSubmitting(true)
     setError(null)
     try {
-      const user = await login(email, password)
+      const user = await login(email, password, captchaToken ?? undefined)
       toast.success(`Welcome back, ${user.name.split(' ')[0]}.`)
       navigate(next, { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not sign in.')
+      resetCaptcha()
     } finally {
       setSubmitting(false)
     }
@@ -88,13 +97,20 @@ export default function LoginPage() {
           </div>
         </Field>
 
+        <TurnstileWidget key={captchaKey} onToken={setCaptchaToken} />
+
         {error ? (
           <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-[12px] text-red-700" role="alert">
             {error}
           </p>
         ) : null}
 
-        <Button type="submit" className="w-full" loading={submitting}>
+        <Button
+          type="submit"
+          className="w-full"
+          loading={submitting}
+          disabled={turnstileEnabled && !captchaToken}
+        >
           Sign in
           <ArrowRight className="size-4" />
         </Button>

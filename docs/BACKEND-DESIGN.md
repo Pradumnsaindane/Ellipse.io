@@ -82,7 +82,7 @@ These components are driven by local constants/assets. They intentionally have *
 | `DashboardPage` stats/tabs | Open dashboard | `GET /api/dashboard` | `getDashboard()` | all four tables | Stats, inbox, funding, investments |
 | `LoginPage` / `SignupPage` | Authenticate | `POST /api/auth/login`, `/register` | `authenticate()`, `registerUser()` | `users`, `sessions` | HttpOnly cookie + public user |
 | `SiteHeader` user menu | Sign out | `POST /api/auth/logout` | `logoutUser()` | `sessions` DELETE | Cookie cleared |
-| `StartupForm` uploads | Choose image/PDF | `POST /api/uploads` | `assertAllowedUpload()`, `uploadFilename()` | `server/uploads/*` | URL stored in form field |
+| `StartupForm` uploads | Choose image/PDF | `POST /api/uploads` | `assertAllowedUpload()`, `uploadFilename()`, `storeUpload()` | `server/uploads/*` or R2/S3 | URL stored in form field |
 | `BlogPage` | Read essay | none | — | — | Local article content + modal |
 
 ---
@@ -263,7 +263,7 @@ There is no "paid" state in the demo; production adds `pending → settled | fai
 ## 6. Concurrency, caching, and idempotency
 
 - SQLite runs in WAL mode with `busy_timeout = 5000`; funding uses `BEGIN IMMEDIATE`.
-- Static uploads are served with `maxAge=30d, immutable`; the SPA `index.html` is `no-cache` and held in memory.
+- Local uploads are served with `maxAge=30d, immutable`; R2/S3 objects use `max-age=31536000, immutable` under `uploads/YYYY/MM/`. The SPA `index.html` is `no-cache` and held in memory.
 - Public GET responses can be cached behind a CDN safely; `/api/dashboard` and `/api/auth/me` are user-specific and must not be cached.
 - Funding and help accept `Idempotency-Key`. The key is unique per user + scope, stores the response body, and replays it on retry; a different body with the same key is rejected. See section 8.
 
@@ -277,10 +277,10 @@ There is no "paid" state in the demo; production adds `pending → settled | fai
 | Database | SQLite + WAL + indexes | PostgreSQL primary + read replicas, pgBouncer |
 | Explore search | `LIKE` + `LIMIT/OFFSET` | Typesense/OpenSearch + keyset pagination |
 | Sessions | Hashed tokens in SQLite | Redis with TTL |
-| Uploads | Local `server/uploads` | S3/R2 + CDN + signed URLs |
+| Uploads | Local `server/uploads` or R2/S3 + CDN | Private bucket + signed URLs for pitch decks |
 | Funding | Synchronous transaction + idempotency + audit | Queue + Stripe webhooks + double-entry ledger |
 | Feeds | Counts computed per request | Materialised `startup_stats` / cached DTOs |
-| Observability | Structured logs + request ids + audit table | OpenTelemetry, metrics, error tracking, alerts |
+| Observability | Structured logs + request ids + audit table + Sentry | OpenTelemetry, metrics, alerts |
 
 The **service function names and DTOs stay the same**; only the implementations behind them change. That is why the component map above remains valid at scale.
 
@@ -358,10 +358,11 @@ latency to signup or funding.
 ### 8.6 Upload safety
 
 Multer buffers at most one 8 MB file in memory. The route then checks the
-declared MIME allowlist **and** the file signature (PNG/JPEG/WebP/PDF) before a
-UUID filename is written with `flag: 'wx'`. Invalid content never reaches disk.
-PDFs are served with `Content-Disposition: attachment` and every upload response
-sets `X-Content-Type-Options: nosniff`.
+declared MIME allowlist **and** the file signature (PNG/JPEG/WebP/PDF). Only
+validated bytes reach `storage-service.ts`, which writes to R2/S3 when
+configured or to local disk with `flag: 'wx'` otherwise. Invalid content never
+reaches either backend. PDFs are served with `Content-Disposition: attachment`
+and every upload response sets `X-Content-Type-Options: nosniff`.
 
 ### 8.7 Migrations and configuration
 
@@ -371,13 +372,26 @@ EXISTS`). All environment reads live in `server/config.ts`; production requires
 `APP_ORIGIN`, disables demo seeding by default, and enables Secure cookies,
 strict CSP, and JSON logs.
 
-### 8.8 Tests
+### 8.8 Monitoring and bot protection
+
+`server/instrument.ts` initialises Sentry before Express; the shared error
+handler captures unexpected failures with request id, method, path, and user id.
+`flushMonitoring()` runs during graceful shutdown. Without `SENTRY_DSN` every
+call is a no-op. The browser SDK is a lazy chunk that is only built and loaded
+when `VITE_SENTRY_DSN` exists.
+
+`verifyTurnstile()` runs before the auth, funding, and help service calls. It
+fails closed with `CAPTCHA_UNAVAILABLE` when Cloudflare cannot be reached, and
+the one-time token is excluded from idempotency hashes so retries still replay.
+
+### 8.9 Tests
 
 `npm test` starts the real Express app on an ephemeral port against a throwaway
 SQLite file and covers auth, draft privacy, publishing, funding transaction +
 idempotency + self-funding rejection, help requests, dashboard aggregation,
 search escaping, upload spoofing, origin rejection, logout revocation, audit
-writes, and the 404 envelope.
+writes, the 404 envelope, object-storage key generation, and Turnstile’s
+missing-token rejection.
 
 ---
 
@@ -387,11 +401,12 @@ writes, and the 404 envelope.
 | --- | --- |
 | UI components | `src/components/landing/*`, `src/components/startups/*`, `src/pages/*` |
 | Typed client | `src/lib/api.ts`, `src/lib/types.ts`, `src/lib/auth-context.ts` |
-| Bootstrap | `server/index.ts`, `server/config.ts`, `server/logger.ts` |
+| Bootstrap | `server/index.ts`, `server/instrument.ts`, `server/config.ts`, `server/logger.ts` |
+| Monitoring | `server/monitoring.ts`, `src/lib/monitoring.ts` |
 | HTTP composition | `server/app.ts`, `server/http.ts`, `server/express.d.ts` |
 | HTTP routes | `server/routes/{auth,startups,dashboard,uploads}.ts` |
-| Domain services | `server/services/{auth,startup,dashboard,upload}-service.ts` |
+| Domain services | `server/services/{auth,startup,dashboard,upload,storage,turnstile}-service.ts` |
 | Operations services | `server/services/{idempotency,audit,notification,maintenance}-service.ts`, `email-templates.ts` |
 | Persistence | `server/db.ts`, `server/serialize.ts`, `server/seed.ts` |
-| Tests | `server/tests/api.test.ts` |
+| Tests | `server/tests/*.test.ts` |
 | Security & secrets | `server/auth.ts`, `server/lib.ts`, `docs/API-KEYS.md` |

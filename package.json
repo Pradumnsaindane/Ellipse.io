@@ -20,6 +20,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@sentry/node": "^11.27.0",
+    "@sentry/react": "^11.27.0",
     "@tailwindcss/vite": "^4.3.5",
     "clsx": "^2.1.1",
     "cookie-parser": "^1.4.7",

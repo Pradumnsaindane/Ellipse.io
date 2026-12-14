@@ -4,6 +4,7 @@ import multer from 'multer'
 import { config } from './config.ts'
 import { HttpError } from './lib.ts'
 import { log } from './logger.ts'
+import { captureException } from './monitoring.ts'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -200,6 +201,12 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
     method: req.method,
     path: req.originalUrl.split('?')[0] ?? req.path,
     error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+  })
+  captureException(error, {
+    requestId: req.requestId,
+    method: req.method,
+    path: req.originalUrl.split('?')[0] ?? req.path,
+    userId: req.user?.id ?? null,
   })
 
   sendError(res, req, 500, 'INTERNAL_ERROR', 'Something went wrong. Please try again.')

@@ -25,6 +25,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import { PageSpinner } from '@/components/ui/Skeleton'
 import { Progress } from '@/components/ui/Progress'
+import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -56,6 +57,20 @@ export default function StartupDetailPage() {
   const [helpMessage, setHelpMessage] = useState('')
   const [contactEmail, setContactEmail] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [fundCaptchaToken, setFundCaptchaToken] = useState<string | null>(null)
+  const [fundCaptchaKey, setFundCaptchaKey] = useState(0)
+  const [helpCaptchaToken, setHelpCaptchaToken] = useState<string | null>(null)
+  const [helpCaptchaKey, setHelpCaptchaKey] = useState(0)
+
+  const resetFundCaptcha = () => {
+    setFundCaptchaToken(null)
+    setFundCaptchaKey((value) => value + 1)
+  }
+
+  const resetHelpCaptcha = () => {
+    setHelpCaptchaToken(null)
+    setHelpCaptchaKey((value) => value + 1)
+  }
 
   usePageTitle(startup?.name ?? 'Startup')
 
@@ -108,7 +123,12 @@ export default function StartupDetailPage() {
     if (!startup) return
     setSubmitting(true)
     try {
-      const result = await api.fundStartup(startup.id, Number(amount), fundMessage)
+      const result = await api.fundStartup(
+        startup.id,
+        Number(amount),
+        fundMessage,
+        fundCaptchaToken ?? undefined,
+      )
       setStartup((current) =>
         current
           ? {
@@ -135,10 +155,12 @@ export default function StartupDetailPage() {
       )
       setFundOpen(false)
       setFundMessage('')
+      resetFundCaptcha()
       toast.success('Your commitment was recorded.', {
         description: `${formatMoney(result.pledge.amount)} committed to ${startup.name}.`,
       })
     } catch (err) {
+      resetFundCaptcha()
       toast.error(err instanceof Error ? err.message : 'Could not record your commitment.')
     } finally {
       setSubmitting(false)
@@ -154,9 +176,11 @@ export default function StartupDetailPage() {
         kind: helpKind,
         message: helpMessage,
         contactEmail,
+        turnstileToken: helpCaptchaToken ?? undefined,
       })
       setHelpOpen(false)
       setHelpMessage('')
+      resetHelpCaptcha()
       setStartup((current) =>
         current ? { ...current, helpCount: current.helpCount + 1 } : current,
       )
@@ -164,6 +188,7 @@ export default function StartupDetailPage() {
         description: 'The founder can now review your offer and get in touch.',
       })
     } catch (err) {
+      resetHelpCaptcha()
       toast.error(err instanceof Error ? err.message : 'Could not send your request.')
     } finally {
       setSubmitting(false)
@@ -523,7 +548,14 @@ export default function StartupDetailPage() {
               className="min-h-24"
             />
           </Field>
-          <Button type="submit" className="w-full" loading={submitting}>
+          <TurnstileWidget key={fundCaptchaKey} onToken={setFundCaptchaToken} />
+
+          <Button
+            type="submit"
+            className="w-full"
+            loading={submitting}
+            disabled={turnstileEnabled && !fundCaptchaToken}
+          >
             Commit {formatMoney(Number(amount) || 0)}
           </Button>
           <p className="text-center text-[10px] leading-relaxed text-subtle">
@@ -568,7 +600,14 @@ export default function StartupDetailPage() {
               required
             />
           </Field>
-          <Button type="submit" className="w-full" loading={submitting}>
+          <TurnstileWidget key={helpCaptchaKey} onToken={setHelpCaptchaToken} />
+
+          <Button
+            type="submit"
+            className="w-full"
+            loading={submitting}
+            disabled={turnstileEnabled && !helpCaptchaToken}
+          >
             Send help request
           </Button>
         </form>
