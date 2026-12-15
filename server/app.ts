@@ -132,6 +132,38 @@ function apiLimiters() {
     },
   })
 
+  // Password-reset email costs money. Cap requests per address; the service
+  // adds a one-minute per-account cooldown to stop a single victim being
+  // flooded from many IPs.
+  const recoveryLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+    message: {
+      error: {
+        code: 'RATE_LIMITED',
+        message: 'Too many password reset requests. Try again in 15 minutes.',
+      },
+    },
+  })
+
+  // Resending is idempotent on the server, but still cap it per account.
+  const resendLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? ''),
+    message: {
+      error: {
+        code: 'RATE_LIMITED',
+        message: 'Too many verification emails. Try again in an hour.',
+      },
+    },
+  })
+
   // Uploads are expensive and permanent: cap them per account, not just per IP.
   const uploadLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
@@ -153,6 +185,8 @@ function apiLimiters() {
     registerLimiter,
     loginLimiter,
     accountLimiter,
+    recoveryLimiter,
+    resendLimiter,
     uploadLimiter,
   }
 }
@@ -243,6 +277,8 @@ export function createApp(): express.Express {
     registerLimiter,
     loginLimiter,
     accountLimiter,
+    recoveryLimiter,
+    resendLimiter,
     uploadLimiter,
   } = apiLimiters()
 
@@ -250,6 +286,8 @@ export function createApp(): express.Express {
   // the general API budget; POST login/register hit both.
   app.use('/api/auth/register', registerLimiter)
   app.use('/api/auth/login', loginLimiter, accountLimiter)
+  app.use('/api/auth/forgot-password', recoveryLimiter)
+  app.use('/api/auth/resend-verification', resendLimiter)
   app.use('/api/auth', authLimiter, apiLimiter, authRouter)
   app.use('/api/startups', apiLimiter, startupsRouter)
   app.use('/api/dashboard', apiLimiter, dashboardRouter)

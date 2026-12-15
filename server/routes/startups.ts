@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { authUser, requireAuth } from '../auth.ts'
+import { authUser, requireAuth, requireVerifiedEmail } from '../auth.ts'
 import { parseBody } from '../lib.ts'
 import { auditContext, recordAudit } from '../services/audit-service.ts'
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency-service.ts'
@@ -55,7 +55,7 @@ startupsRouter.get('/:slug', (req, res) => {
   res.json(getStartupBySlug(param(req.params.slug), req.user?.id))
 })
 
-startupsRouter.post('/', requireAuth, (req, res) => {
+startupsRouter.post('/', requireAuth, requireVerifiedEmail, (req, res) => {
   const user = authUser(req)
   const data = parseBody(startupSchema, req.body)
   const startup = createStartup(user.id, data)
@@ -106,77 +106,89 @@ startupsRouter.delete('/:id', requireAuth, (req, res) => {
   res.json({ ok: true })
 })
 
-startupsRouter.post('/:id/fund', requireAuth, writeLimiter, async (req, res) => {
-  const user = authUser(req)
-  const startupId = param(req.params.id)
-  const data = parseBody(fundSchema, req.body)
-  await verifyTurnstile(data.turnstileToken, req.ip)
+startupsRouter.post(
+  '/:id/fund',
+  requireAuth,
+  requireVerifiedEmail,
+  writeLimiter,
+  async (req, res) => {
+    const user = authUser(req)
+    const startupId = param(req.params.id)
+    const data = parseBody(fundSchema, req.body)
+    await verifyTurnstile(data.turnstileToken, req.ip)
 
-  // The one-time CAPTCHA token must not be part of the idempotency hash.
-  const payload = { amount: data.amount, message: data.message }
+    // The one-time CAPTCHA token must not be part of the idempotency hash.
+    const payload = { amount: data.amount, message: data.message }
 
-  const result = withIdempotency({
-    userId: user.id,
-    scope: `startup:${startupId}:fund`,
-    key: parseIdempotencyKey(req.get('idempotency-key')),
-    payload,
-    execute: () => ({
-      status: 201,
-      body: recordFunding(startupId, user.id, payload),
-    }),
-  })
-
-  if (result.replayed) {
-    res.setHeader('Idempotent-Replayed', 'true')
-  } else {
-    recordAudit({
-      actorId: user.id,
-      action: 'funding.committed',
-      entityType: 'startup',
-      entityId: startupId,
-      metadata: { amount: payload.amount, pledgeId: result.body.pledge.id },
-      context: auditContext(req),
+    const result = withIdempotency({
+      userId: user.id,
+      scope: `startup:${startupId}:fund`,
+      key: parseIdempotencyKey(req.get('idempotency-key')),
+      payload,
+      execute: () => ({
+        status: 201,
+        body: recordFunding(startupId, user.id, payload),
+      }),
     })
-  }
 
-  res.status(result.status).json(result.body)
-})
+    if (result.replayed) {
+      res.setHeader('Idempotent-Replayed', 'true')
+    } else {
+      recordAudit({
+        actorId: user.id,
+        action: 'funding.committed',
+        entityType: 'startup',
+        entityId: startupId,
+        metadata: { amount: payload.amount, pledgeId: result.body.pledge.id },
+        context: auditContext(req),
+      })
+    }
 
-startupsRouter.post('/:id/help', requireAuth, writeLimiter, async (req, res) => {
-  const user = authUser(req)
-  const startupId = param(req.params.id)
-  const data = parseBody(helpSchema, req.body)
-  await verifyTurnstile(data.turnstileToken, req.ip)
+    res.status(result.status).json(result.body)
+  },
+)
 
-  const payload = {
-    kind: data.kind,
-    message: data.message,
-    contactEmail: data.contactEmail,
-  }
+startupsRouter.post(
+  '/:id/help',
+  requireAuth,
+  requireVerifiedEmail,
+  writeLimiter,
+  async (req, res) => {
+    const user = authUser(req)
+    const startupId = param(req.params.id)
+    const data = parseBody(helpSchema, req.body)
+    await verifyTurnstile(data.turnstileToken, req.ip)
 
-  const result = withIdempotency({
-    userId: user.id,
-    scope: `startup:${startupId}:help`,
-    key: parseIdempotencyKey(req.get('idempotency-key')),
-    payload,
-    execute: () => ({
-      status: 201,
-      body: { request: requestHelp(startupId, user.id, payload) },
-    }),
-  })
+    const payload = {
+      kind: data.kind,
+      message: data.message,
+      contactEmail: data.contactEmail,
+    }
 
-  if (result.replayed) {
-    res.setHeader('Idempotent-Replayed', 'true')
-  } else {
-    recordAudit({
-      actorId: user.id,
-      action: 'help.requested',
-      entityType: 'startup',
-      entityId: startupId,
-      metadata: { kind: payload.kind, requestId: result.body.request.id },
-      context: auditContext(req),
+    const result = withIdempotency({
+      userId: user.id,
+      scope: `startup:${startupId}:help`,
+      key: parseIdempotencyKey(req.get('idempotency-key')),
+      payload,
+      execute: () => ({
+        status: 201,
+        body: { request: requestHelp(startupId, user.id, payload) },
+      }),
     })
-  }
 
-  res.status(result.status).json(result.body)
-})
+    if (result.replayed) {
+      res.setHeader('Idempotent-Replayed', 'true')
+    } else {
+      recordAudit({
+        actorId: user.id,
+        action: 'help.requested',
+        entityType: 'startup',
+        entityId: startupId,
+        metadata: { kind: payload.kind, requestId: result.body.request.id },
+        context: auditContext(req),
+      })
+    }
+
+    res.status(result.status).json(result.body)
+  },
+)

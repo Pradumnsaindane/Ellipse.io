@@ -81,6 +81,8 @@ These components are driven by local constants/assets. They intentionally have *
 | `DashboardPage` start-ups list | Delete startup | `DELETE /api/startups/:id` | `deleteStartup()` | cascading deletes | Row removed |
 | `DashboardPage` stats/tabs | Open dashboard | `GET /api/dashboard` | `getDashboard()` | all four tables | Stats, inbox, funding, investments |
 | `LoginPage` / `SignupPage` | Authenticate | `POST /api/auth/login`, `/register` | `authenticate()`, `registerUser()` | `users`, `sessions` | HttpOnly cookie + public user |
+| `VerifyEmailPage` + header banner | Confirm address | `POST /api/auth/verify-email`, `/resend-verification` | `verifyEmailToken()`, `resendVerificationEmail()` | `users`, `auth_tokens` | Verified badge; publishing unlocked |
+| `ForgotPasswordPage` / `ResetPasswordPage` | Recover access | `POST /api/auth/forgot-password`, `/reset-password` | `requestPasswordReset()`, `resetPassword()` | `users`, `auth_tokens`, `sessions` DELETE | New password; all sessions signed out |
 | `SiteHeader` user menu | Sign out | `POST /api/auth/logout` | `logoutUser()` | `sessions` DELETE | Cookie cleared |
 | `StartupForm` uploads | Choose image/PDF | `POST /api/uploads` | `assertAllowedUpload()`, `uploadFilename()`, `storeUpload()` | `server/uploads/*` or R2/S3 | URL stored in form field |
 | `BlogPage` | Read essay | none | — | — | Local article content + modal |
@@ -201,18 +203,25 @@ One authenticated request fans out to four reads with owner predicates:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> anonymous
-  anonymous --> authenticated: POST /register or /login
+  [*] --> registered: POST /register (email unverified)
+  registered --> verified: POST /verify-email (24h token)
+  registered --> authenticated: POST /login
+  verified --> authenticated: POST /login
   authenticated --> authenticated: cookie sent on every /api call
   authenticated --> anonymous: POST /logout or 30-day expiry
+  authenticated --> authenticated: POST /reset-password (all sessions revoked)
 ```
 
 - Password: scrypt with a random 16-byte salt; comparison uses `timingSafeEqual`.
 - Session token: 32 random bytes, base64url; only its SHA-256 hash is stored in `sessions`.
-- Cookie: `HttpOnly`, `SameSite=Lax`, `Secure` in production, 30-day expiry.
+- Cookie: `HttpOnly`, `SameSite=Lax`, `Secure` in production, `__Host-` prefix in production, 30-day expiry.
 - `attachUser` runs on every request; `requireAuth` guards all write routes and the dashboard.
+- `requireVerifiedEmail` guards startup creation, funding, and help requests. It returns `403 EMAIL_NOT_VERIFIED`; browsing, dashboards, profile edits, and uploads stay available.
+- Email verification: a 32-byte token is emailed; `auth_tokens` stores only its SHA-256 hash with a 24-hour TTL. Tokens are single-use, replaced when reissued, and a 60-second cooldown prevents mail flooding.
+- Password reset: same hashed-token model with a 30-minute TTL. Completing a reset marks the address verified and deletes every session for the user.
+- `POST /forgot-password` returns `{ ok: true }` for registered and unknown addresses alike; login uses a dummy hash so unknown emails take the same time as wrong passwords.
 - With `DEMO_MODE=true`, `attachUser` falls back to the exact seeded founder (`DEMO_USER_EMAIL`) when there is no valid session. The dashboard and every write work without a login; a real session still takes precedence. It is off by default and production refuses to boot with it enabled, because it is a shared account rather than authentication.
-- Auth endpoints have a stricter rate limit (30 / 15 min) than the general API (600 / 15 min).
+- Auth endpoints have a stricter rate limit (30 / 15 min) than the general API (600 / 15 min). Registration, login, recovery, and resend have their own budgets; see `server/app.ts`.
 
 ---
 
@@ -229,6 +238,10 @@ stateDiagram-v2
 | Upload | MIME allowlist, ≤ 8 MB, 1 file | Authenticated | `INVALID_FILE`, `LIMIT_FILE_SIZE` |
 | Login | email shape, password present | Constant failure message | `INVALID_CREDENTIALS` |
 | Register | name/email/password rules | Unique email | `EMAIL_TAKEN` |
+| Publish / fund / help | valid body + verified account | Ownership and published-state rules | `EMAIL_NOT_VERIFIED` |
+| Verify email | token 20–200 chars | Unused and unexpired | `INVALID_TOKEN`, `EXPIRED_TOKEN` |
+| Forgot password | email shape | Same response for unknown addresses | `VALIDATION_ERROR` only |
+| Reset password | token + password ≥ 12 | Unused and unexpired; revokes sessions | `INVALID_TOKEN`, `EXPIRED_TOKEN` |
 
 All failures use one envelope: `{ "error": { "code", "message", "details?" } }`. The client surfaces `error.message` through Sonner toasts or inline form errors.
 
@@ -278,6 +291,7 @@ There is no "paid" state in the demo; production adds `pending → settled | fai
 | Database | SQLite + WAL + indexes | PostgreSQL primary + read replicas, pgBouncer |
 | Explore search | `LIKE` + `LIMIT/OFFSET` | Typesense/OpenSearch + keyset pagination |
 | Sessions | Hashed tokens in SQLite | Redis with TTL |
+| Auth tokens | Hashed, single-use rows in SQLite | Redis with TTL + replay protection |
 | Uploads | Local `server/uploads` or R2/S3 + CDN | Private bucket + signed URLs for pitch decks |
 | Funding | Synchronous transaction + idempotency + audit | Queue + Stripe webhooks + double-entry ledger |
 | Feeds | Counts computed per request | Materialised `startup_stats` / cached DTOs |
@@ -301,8 +315,9 @@ server/index.ts
   │    └─ mount /api routes, /uploads, SPA, error handler
   ├─ seedIfEmpty()      only when SEED_DEMO_DATA is enabled
   ├─ purgeExpiredSessions()
+  ├─ purgeExpiredAuthTokens()
   ├─ listen()
-  ├─ hourly maintenance (sessions, idempotency keys, sent email, old audit)
+  ├─ hourly maintenance (sessions, auth tokens, idempotency keys, sent email, old audit)
   └─ email outbox worker
 ```
 
@@ -340,13 +355,15 @@ retrying the same logical request.
 ### 8.4 Audit trail
 
 `audit_events` is append-only and records actor, action, entity, metadata, IP,
-and user agent for: register, login, logout, startup create/update/delete,
-funding, help, and uploads. Writes are best-effort and never fail the request.
+and user agent for: register, login, logout, email verification and resends,
+password-reset requests and completions, startup create/update/delete, funding,
+help, and uploads. Writes are best-effort and never fail the request.
 
 ### 8.5 Transactional email outbox
 
-Registration, funding, and help insert an email row into `notification_outbox`
-inside the same process. A bounded worker drains it every 30 seconds:
+Registration, verification resend, password reset, password change, funding, and
+help insert an email row into `notification_outbox` inside the same process. A
+bounded worker drains it every 30 seconds:
 
 - no `RESEND_API_KEY` → log a preview and mark `skipped`
 - provider success → `sent` + provider id
@@ -388,12 +405,27 @@ the one-time token is excluded from idempotency hashes so retries still replay.
 ### 8.9 Tests
 
 `npm test` starts the real Express app on an ephemeral port against a throwaway
-SQLite file and covers auth, demo-mode auto sign-in, draft privacy, publishing,
-funding transaction + idempotency + self-funding rejection, help requests,
-dashboard aggregation, search escaping, upload spoofing, origin rejection,
-logout revocation, audit writes, the 404 envelope, object-storage key
+SQLite file and covers auth, email-verification gating and single-use links,
+password reset with session revocation, demo-mode auto sign-in, draft privacy,
+publishing, funding transaction + idempotency + self-funding rejection, help
+requests, dashboard aggregation, search escaping, upload spoofing, origin
+rejection, logout revocation, audit writes, the 404 envelope, object-storage key
 generation, Turnstile’s missing-token rejection, seeded per-user login, and
 production demo/seeding refusal.
+
+### 8.10 Deliberate tradeoffs and remaining launch work
+
+These are known and accepted for the current single-service deployment. Each is
+a scale or product decision, not an oversight.
+
+| Item | Current behavior | Next step |
+| --- | --- | --- |
+| Signup reveals registered emails | `409 EMAIL_TAKEN`, like most consumer apps | Keep the rate limit, or switch to “check your inbox” plus a notice email |
+| Session lifetime | 30-day absolute expiry; no idle timeout | Add `last_seen_at` and a shorter idle window for high-risk accounts |
+| Funding | Recorded pledges; no money moves | Stripe/Razorpay checkout, signed webhooks, append-only ledger, KYC |
+| Uploads | Validated original bytes, MIME + magic-byte checked | Re-encode images, scan with AV, serve decks through signed URLs |
+| SQLite | Single writer, one replica | PostgreSQL before horizontal scaling; keep service DTOs unchanged |
+| Email delivery | Outbox, retried 5×; `skipped` without a key | Resend with SPF/DKIM/DMARC; alert on `email_delivery_failed` |
 
 ---
 

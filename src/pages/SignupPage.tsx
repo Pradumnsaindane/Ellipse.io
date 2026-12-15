@@ -41,7 +41,9 @@ export default function SignupPage() {
     setError(null)
     try {
       const user = await register(name, email, password, captchaToken ?? undefined)
-      toast.success(`Welcome to Ellipse, ${user.name.split(' ')[0]}.`)
+      toast.success(
+        `Welcome to Ellipse, ${user.name.split(' ')[0]}. Check your inbox to verify your email.`,
+      )
       navigate(next, { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create your account.')
@@ -159,6 +161,10 @@ export default function SignupPage() {
           Create account
           <ArrowRight className="size-4" />
         </Button>
+        <p className="text-center text-[10px] leading-relaxed text-subtle">
+          We&rsquo;ll email you a verification link. You can explore immediately; publishing,
+          funding, and help requests unlock after verification.
+        </p>
       </form>
     </AuthLayout>
   )

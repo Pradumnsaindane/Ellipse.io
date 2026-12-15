@@ -181,6 +181,27 @@ const migrations: ReadonlyArray<{ id: string; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_help_status ON help_requests(status, created_at DESC);
     `,
   },
+  {
+    id: '003_account_email_security',
+    sql: `
+      ALTER TABLE users ADD COLUMN email_verified_at TEXT;
+
+      -- Accounts that existed before verification shipped are trusted. New
+      -- registrations start unverified and must confirm their address.
+      UPDATE users SET email_verified_at = created_at;
+
+      CREATE TABLE IF NOT EXISTS auth_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        consumed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_auth_tokens_expiry ON auth_tokens(expires_at);
+    `,
+  },
 ]
 
 export function initDb(): void {
@@ -273,6 +294,7 @@ export interface UserRow {
   bio: string | null
   role: string
   created_at: string
+  email_verified_at: string | null
 }
 
 export interface StartupRow {

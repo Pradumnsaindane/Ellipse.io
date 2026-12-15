@@ -27,10 +27,16 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
+COPY docker-entrypoint.sh /usr/local/bin/ellipse-entrypoint
 
-# SQLite and uploads must live on a volume, never inside the container layer.
-RUN mkdir -p /data/uploads && chown -R node:node /app /data
-USER node
+# gosu lets the container start as root only long enough to claim a root-owned
+# volume, then run the Node process as the unprivileged node user.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod +x /usr/local/bin/ellipse-entrypoint \
+    && mkdir -p /data/uploads \
+    && chown -R node:node /app /data
 
 ENV PORT=8787 \
     HOST=0.0.0.0 \
@@ -42,4 +48,5 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "const p=process.env.PORT||8787;fetch('http://127.0.0.1:'+p+'/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
+ENTRYPOINT ["/usr/local/bin/ellipse-entrypoint"]
 CMD ["node", "server/index.ts"]

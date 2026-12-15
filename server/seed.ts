@@ -476,9 +476,19 @@ export async function seedDatabase(): Promise<void> {
 
     for (const user of users) {
       run(
-        `INSERT INTO users (id, name, email, password_hash, avatar_url, bio, role, created_at)
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
-        [user.id, user.name, user.email, passwordHash, user.bio, user.role, daysAgo(90)],
+        `INSERT INTO users
+           (id, name, email, password_hash, avatar_url, bio, role, created_at, email_verified_at)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+        [
+          user.id,
+          user.name,
+          user.email,
+          passwordHash,
+          user.bio,
+          user.role,
+          daysAgo(90),
+          daysAgo(90),
+        ],
       )
     }
 

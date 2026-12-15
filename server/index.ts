@@ -6,6 +6,7 @@ import { db } from './db.ts'
 import { log } from './logger.ts'
 import { captureException, flushMonitoring } from './monitoring.ts'
 import { seedIfEmpty } from './seed.ts'
+import { purgeExpiredAuthTokens } from './services/auth-service.ts'
 import { runMaintenance } from './services/maintenance-service.ts'
 import { startOutboxWorker } from './services/notification-service.ts'
 
@@ -26,6 +27,10 @@ const purgedSessions = purgeExpiredSessions()
 if (purgedSessions > 0) {
   log('info', 'expired_sessions_purged', { count: purgedSessions })
 }
+const purgedTokens = purgeExpiredAuthTokens()
+if (purgedTokens > 0) {
+  log('info', 'expired_auth_tokens_purged', { count: purgedTokens })
+}
 
 const server = app.listen(config.port, config.host, () => {
   log('info', 'server_started', {
@@ -44,6 +49,10 @@ const maintenance = setInterval(
       const removed = purgeExpiredSessions()
       if (removed > 0) {
         log('info', 'expired_sessions_purged', { count: removed })
+      }
+      const expiredTokens = purgeExpiredAuthTokens()
+      if (expiredTokens > 0) {
+        log('info', 'expired_auth_tokens_purged', { count: expiredTokens })
       }
       const purged = runMaintenance()
       const total = purged.idempotency + purged.outbox + purged.audit

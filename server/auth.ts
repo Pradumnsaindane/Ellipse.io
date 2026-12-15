@@ -43,6 +43,7 @@ export interface AuthUser {
   bio: string | null
   role: string
   createdAt: string
+  emailVerified: boolean
 }
 
 interface SessionUserRow extends UserRow {
@@ -65,7 +66,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(candidate, expected)
 }
 
-function hashToken(token: string): string {
+export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
@@ -119,6 +120,7 @@ export function toAuthUser(row: UserRow): AuthUser {
     bio: row.bio,
     role: row.role,
     createdAt: row.created_at,
+    emailVerified: Boolean(row.email_verified_at),
   }
 }
 
@@ -168,4 +170,27 @@ export function authUser(req: Request): AuthUser {
     throw new HttpError(401, 'UNAUTHORIZED', 'Please sign in to continue.')
   }
   return req.user
+}
+
+/**
+ * Publishing and money-like actions require proof that the account owns its
+ * email address. Ownership of existing accounts is grandfathered by migration
+ * 003; only new registrations start unverified.
+ */
+export function requireVerifiedEmail(req: Request, _res: Response, next: NextFunction): void {
+  if (!req.user) {
+    next(new HttpError(401, 'UNAUTHORIZED', 'Please sign in to continue.'))
+    return
+  }
+  if (!req.user.emailVerified) {
+    next(
+      new HttpError(
+        403,
+        'EMAIL_NOT_VERIFIED',
+        'Verify your email address to publish, fund, or offer help. Check your inbox or resend the verification email.',
+      ),
+    )
+    return
+  }
+  next()
 }

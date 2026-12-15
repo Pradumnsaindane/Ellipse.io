@@ -66,8 +66,10 @@ async function deliver(row: OutboxRow): Promise<void> {
     log('info', 'email_dev_preview', {
       to: maskEmail(row.to_email),
       subject: row.subject,
+      // Development has no provider: include enough text to click verification
+      // and reset links. Scheduled sends never log bodies.
       ...(config.env === 'development'
-        ? { preview: row.text_body?.slice(0, 180) ?? '' }
+        ? { preview: row.text_body?.slice(0, 1000) ?? '' }
         : {}),
     })
     run(

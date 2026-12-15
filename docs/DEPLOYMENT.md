@@ -56,12 +56,19 @@ docker run -d --name ellipse \
   -e DATABASE_PATH=/data/ellipse.db \
   -e UPLOAD_DIR=/data/uploads \
   -e TRUST_PROXY=0 \
+  -e RESEND_API_KEY=re_your_key \
+  -e EMAIL_FROM='Ellipse <hello@your-domain>' \
   -e TURNSTILE_SECRET_KEY=your-secret-key \
   -e SENTRY_DSN=https://public@o0.ingest.sentry.io/0 \
   -v ellipse-data:/data \
   --restart unless-stopped \
   ellipse
 ```
+
+The entrypoint starts as root only to claim a root-owned named volume, then
+drops to the `node` user before running the app. If you start the container with
+`--user node`, the chown step is skipped; the volume must already be writable by
+uid 1000.
 
 `VITE_*` values are compiled into the browser bundle at build time, so changing
 them requires rebuilding the image. Server values (`TURNSTILE_SECRET_KEY`,
@@ -84,7 +91,73 @@ volume is not read-only and has space for sessions and new accounts.
 
 ---
 
-## Render / Railway / Fly.io
+## Railway (recommended)
+
+Railway runs the included Dockerfile and is the least ambiguous host for a
+single Node process with a volume.
+
+1. **Create the service.** New Project → Deploy from GitHub →
+   `Pradumnsaindane/Ellipse.io`, branch `main`. Railway detects the root
+   `Dockerfile`.
+2. **Add a volume.** Service → **Data** → **Add Volume**, mount path `/data`.
+   One volume is required: the SQLite file and uploads live there. Railway allows
+   one volume per service and disallows replicas with a volume, which matches the
+   single-writer SQLite design.
+3. **Set service variables.**
+
+   | Variable | Value |
+   | --- | --- |
+   | `NODE_ENV` | `production` |
+   | `APP_ORIGIN` | `https://<the exact Railway or custom domain>` |
+   | `DATABASE_PATH` | `/data/ellipse.db` |
+   | `UPLOAD_DIR` | `/data/uploads` |
+   | `TRUST_PROXY` | `1` (Railway is exactly one proxy hop) |
+   | `SEED_DEMO_DATA` | `false` |
+   | `DEMO_MODE` | `false` |
+   | `RESEND_API_KEY` | `re_...` |
+   | `EMAIL_FROM` | `Ellipse <hello@your-domain>` (verified in Resend) |
+   | `TURNSTILE_SECRET_KEY` | server secret |
+   | `VITE_TURNSTILE_SITE_KEY` | public site key; baked in at build time |
+   | `SENTRY_DSN` | server DSN |
+   | `VITE_SENTRY_DSN` | public browser DSN; baked in at build time |
+   | `S3_*` / `CDN_BASE_URL` | R2/S3 storage, or omit for the local volume |
+
+   Railway injects service variables as Docker build args when the Dockerfile
+   declares them. `VITE_TURNSTILE_SITE_KEY`, `VITE_SENTRY_DSN`, and
+   `VITE_SENTRY_ENVIRONMENT` are declared in the build stage, so changing one
+   requires a redeploy (a rebuild), not just a restart.
+4. **Generate the domain.** Service → **Settings → Networking → Generate
+   Domain**. Copy the exact `https://` origin into `APP_ORIGIN`, then redeploy.
+   Add a custom domain here too and update `APP_ORIGIN` to it.
+5. **Healthcheck.** Set the deploy healthcheck path to `/api/health/ready` and
+   the timeout to at least 120 seconds. The response must contain
+   `"database": true` and `"writable": true`.
+6. **Deploy and create the first account.** The schema migrates automatically on
+   boot. With `SEED_DEMO_DATA=false`, open `/signup` and create the first real
+   account. There are no demo users in production.
+7. **Verify email.** Sign up, open the Resend-delivered link, and confirm
+   `/api/auth/me` reports `"emailVerified": true`. Publishing and funding stay
+   blocked until this succeeds.
+
+### Railway volume ownership
+
+Railway mounts a new volume owned by root. The image deliberately starts as root
+just long enough for `docker-entrypoint.sh` to `chown` the mount, then it uses
+`gosu` to run the Node process as the unprivileged `node` user. Do **not** set
+`RAILWAY_RUN_UID=0`; that would keep the application itself running as root.
+
+### Railway limits to respect
+
+- Keep exactly one replica. Two processes writing one SQLite file is unsupported.
+- Deploys with a volume briefly stop the old container; expect a short health
+  check blip, not zero-downtime rolling deploys.
+- The default Hobby volume is 5 GB. Uploads are capped per account, but monitor
+  usage or move media to R2 before raising the limit.
+- Enable Railway volume backups, or run `sqlite3 .backup` over `railway ssh`.
+
+---
+
+## Render / Fly.io / other Docker hosts
 
 1. Create a **Web Service**, not a static site or serverless function.
 2. Build command: `npm ci --include=dev && npm run build`. `--include=dev` is
@@ -94,8 +167,8 @@ volume is not read-only and has space for sessions and new accounts.
 4. Attach a persistent disk/volume and mount it at `/data`.
 5. Set `DATABASE_PATH=/data/ellipse.db`, `UPLOAD_DIR=/data/uploads`.
 6. Set `APP_ORIGIN=https://<your-service-domain>` exactly.
-7. Set `TRUST_PROXY=1` on Render/Fly/Railway because they put one proxy in front
-   of the process. Set it to `0` if clients connect directly.
+7. Set `TRUST_PROXY=1` on Render/Fly because they put one proxy in front of the
+   process. Set it to `0` if clients connect directly.
 
 On first boot the schema is created automatically. With
 `SEED_DEMO_DATA=false` the users table is empty: open `/signup` and create the
@@ -129,6 +202,9 @@ persistent. If not, the database is on an ephemeral filesystem.
 | `CAPTCHA_REQUIRED` on login | `TURNSTILE_SECRET_KEY` set but the site key was missing at build time | Set both keys, rebuild the frontend |
 | `CAPTCHA_UNAVAILABLE` | Cloudflare unreachable from the server | Retry; verification fails closed by design |
 | All users share one account | `DEMO_MODE=true` (development only) | Set `DEMO_MODE=false`; production refuses to boot otherwise |
+| `403 EMAIL_NOT_VERIFIED` | The account has not confirmed its address | Open the emailed link, or use **Resend email** in the header |
+| No verification or reset email | `RESEND_API_KEY` missing, `EMAIL_FROM` domain unverified, or delivery in spam | Check `email_dev_preview` / `email_delivery_failed` logs, verify the domain in Resend |
+| Reset link expired or already used | Tokens are single-use and last 30 minutes | Request a new link from `/forgot-password` |
 
 ---
 
@@ -155,7 +231,11 @@ users, move the schema to PostgreSQL and the uploads to R2/S3 as described in
   both delete real users and startups.
 - Keep one application replica. SQLite does not share state between instances;
   move to Postgres before scaling horizontally.
-- Add the provider keys in `docs/API-KEYS.md` (email, R2, Sentry, Turnstile).
+- Configure **Resend** before launch. New accounts cannot verify their email or
+  reset a password without it; publishing and funding are gated on verification.
+- Verify SPF, DKIM, and DMARC for `EMAIL_FROM`; test both the verification and
+  password-reset emails end to end.
+- Add the remaining provider keys in `docs/API-KEYS.md` (R2, Sentry, Turnstile).
 - Keep `.env` out of git and use the host's secret manager.
 - Put a reverse proxy / WAF in front and set `TRUST_PROXY` correctly.
 - Back up the SQLite volume daily.

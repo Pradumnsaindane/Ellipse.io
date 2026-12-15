@@ -89,6 +89,28 @@ function field<T>(value: unknown, ...path: string[]): T {
   return current as T
 }
 
+/** Existing accounts are grandfathered by migration 003; tests skip the inbox. */
+function markEmailVerified(email: string): void {
+  db.prepare('UPDATE users SET email_verified_at = ? WHERE email = ?').run(
+    new Date().toISOString(),
+    email,
+  )
+}
+
+/** Reads the latest token link from the outbox instead of mocking email. */
+function latestEmailToken(to: string, path: string): string {
+  const row = db
+    .prepare(
+      `SELECT text_body FROM notification_outbox
+       WHERE to_email = ? ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(to) as { text_body: string } | undefined
+  assert.ok(row, `no email queued for ${to}`)
+  const match = new RegExp(`${path}\\?token=([A-Za-z0-9_-]+)`).exec(row.text_body)
+  assert.ok(match, `no ${path} token in the email`)
+  return match[1]
+}
+
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
   db.close()
@@ -130,7 +152,9 @@ test('registration validates input and issues a secure session cookie', async ()
   assert.equal(result.status, 201)
   assert.equal(field(result.body, 'user', 'email'), 'maya@test.dev')
   assert.match(result.cookie, /^ellipse_session=/)
+  assert.equal(field(result.body, 'user', 'emailVerified'), false)
   founderCookie = result.cookie
+  markEmailVerified('maya@test.dev')
 
   const me = await call('/auth/me', { cookie: founderCookie })
   assert.equal(me.status, 200)
@@ -142,6 +166,61 @@ test('registration validates input and issues a secure session cookie', async ()
   })
   assert.equal(duplicate.status, 409)
   assert.equal(field(duplicate.body, 'error', 'code'), 'EMAIL_TAKEN')
+})
+
+test('unverified accounts must confirm their email before publishing, funding, or help', async () => {
+  const registered = await call('/auth/register', {
+    method: 'POST',
+    body: { name: 'Una Verified', email: 'unverified@test.dev', password: 'Password123!' },
+  })
+  assert.equal(registered.status, 201)
+  assert.equal(field(registered.body, 'user', 'emailVerified'), false)
+  const cookie = registered.cookie
+
+  const startupBody = {
+    name: 'Verify Gate Labs',
+    tagline: 'A verification test startup with a clear tagline.',
+    description:
+      'Verify Gate Labs proves that email verification gates publishing without breaking the rest of the account.',
+    category: 'AI & ML',
+    stage: 'Seed',
+    fundingGoal: 10_000,
+    currency: 'USD',
+    status: 'draft',
+  }
+
+  const blocked = await call('/startups', {
+    method: 'POST',
+    cookie,
+    body: startupBody,
+  })
+  assert.equal(blocked.status, 403)
+  assert.equal(field(blocked.body, 'error', 'code'), 'EMAIL_NOT_VERIFIED')
+
+  // The gate runs before body parsing and startup lookup, so a missing id
+  // still proves funding and help are closed to unverified accounts.
+  for (const path of ['/startups/stp_missing/fund', '/startups/stp_missing/help']) {
+    const denied = await call(path, { method: 'POST', cookie, body: {} })
+    assert.equal(denied.status, 403, path)
+    assert.equal(field(denied.body, 'error', 'code'), 'EMAIL_NOT_VERIFIED')
+  }
+
+  const token = latestEmailToken('unverified@test.dev', '/verify-email')
+  const verified = await call('/auth/verify-email', { method: 'POST', body: { token } })
+  assert.equal(verified.status, 200)
+
+  const me = await call('/auth/me', { cookie })
+  assert.equal(field(me.body, 'user', 'emailVerified'), true)
+
+  const replay = await call('/auth/verify-email', { method: 'POST', body: { token } })
+  assert.equal(replay.status, 400)
+  assert.equal(field(replay.body, 'error', 'code'), 'INVALID_TOKEN')
+
+  const created = await call('/startups', { method: 'POST', cookie, body: startupBody })
+  assert.equal(created.status, 201)
+  const createdId = field<string>(created.body, 'startup', 'id')
+  const removed = await call(`/startups/${createdId}`, { method: 'DELETE', cookie })
+  assert.equal(removed.status, 200)
 })
 
 test('a draft startup is invisible publicly but editable by its owner', async () => {
@@ -198,6 +277,7 @@ test('funding is atomic, idempotent, and blocks self-investment', async () => {
   })
   assert.equal(registered.status, 201)
   investorCookie = registered.cookie
+  markEmailVerified('noor@test.dev')
 
   const first = await call(`/startups/${startupId}/fund`, {
     method: 'POST',
@@ -410,6 +490,58 @@ test('login rotates sessions, logout revokes them, and audit trail is written', 
     .prepare('SELECT COUNT(*) AS total FROM audit_events')
     .get() as { total: number }
   assert.ok(Number(audits.total) >= 8)
+})
+
+test('password reset is single-use, revokes sessions, and verifies the address', async () => {
+  const login = await call('/auth/login', {
+    method: 'POST',
+    body: { email: 'unverified@test.dev', password: 'Password123!' },
+  })
+  assert.equal(login.status, 200)
+  const oldCookie = login.cookie
+
+  const forgot = await call('/auth/forgot-password', {
+    method: 'POST',
+    body: { email: 'unverified@test.dev' },
+  })
+  assert.equal(forgot.status, 200)
+
+  const token = latestEmailToken('unverified@test.dev', '/reset-password')
+  const reset = await call('/auth/reset-password', {
+    method: 'POST',
+    body: { token, password: 'BrandNewPass123!' },
+  })
+  assert.equal(reset.status, 200)
+
+  const revoked = await call('/auth/me', { cookie: oldCookie })
+  assert.equal(field(revoked.body, 'user'), null)
+
+  const oldPassword = await call('/auth/login', {
+    method: 'POST',
+    body: { email: 'unverified@test.dev', password: 'Password123!' },
+  })
+  assert.equal(oldPassword.status, 401)
+
+  const newPassword = await call('/auth/login', {
+    method: 'POST',
+    body: { email: 'unverified@test.dev', password: 'BrandNewPass123!' },
+  })
+  assert.equal(newPassword.status, 200)
+  assert.equal(field(newPassword.body, 'user', 'emailVerified'), true)
+
+  const replay = await call('/auth/reset-password', {
+    method: 'POST',
+    body: { token, password: 'AnotherPass123!' },
+  })
+  assert.equal(replay.status, 400)
+  assert.equal(field(replay.body, 'error', 'code'), 'INVALID_TOKEN')
+
+  const unknown = await call('/auth/forgot-password', {
+    method: 'POST',
+    body: { email: 'nobody@test.dev' },
+  })
+  assert.equal(unknown.status, 200)
+  assert.deepEqual(unknown.body, { ok: true })
 })
 
 test('unknown API routes return the shared error envelope', async () => {

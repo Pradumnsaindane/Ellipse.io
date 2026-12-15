@@ -110,6 +110,12 @@ if (isProduction && env.VITE_TURNSTILE_SITE_KEY && !env.TURNSTILE_SECRET_KEY) {
   )
 }
 
+if (isProduction && !env.RESEND_API_KEY) {
+  console.warn(
+    'RESEND_API_KEY is not set. Verification and password-reset emails are only written to the outbox, so new accounts cannot verify their email or recover a password. Configure Resend before accepting users.',
+  )
+}
+
 function normalizeOrigin(value: string): string | null {
   try {
     return new URL(value).origin

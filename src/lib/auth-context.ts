@@ -15,6 +15,7 @@ export interface AuthContextValue {
   ) => Promise<User>
   logout: () => Promise<void>
   refresh: () => Promise<void>
+  resendVerification: () => Promise<void>
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

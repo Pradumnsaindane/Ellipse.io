@@ -8,12 +8,15 @@ const BlogPage = lazy(() => import('@/pages/BlogPage'))
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
 const EditStartupPage = lazy(() => import('@/pages/EditStartupPage'))
 const ExplorePage = lazy(() => import('@/pages/ExplorePage'))
+const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'))
 const HomePage = lazy(() => import('@/pages/HomePage'))
 const LoginPage = lazy(() => import('@/pages/LoginPage'))
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
 const PublishStartupPage = lazy(() => import('@/pages/PublishStartupPage'))
+const ResetPasswordPage = lazy(() => import('@/pages/ResetPasswordPage'))
 const SignupPage = lazy(() => import('@/pages/SignupPage'))
 const StartupDetailPage = lazy(() => import('@/pages/StartupDetailPage'))
+const VerifyEmailPage = lazy(() => import('@/pages/VerifyEmailPage'))
 
 function ScrollManager() {
   const { pathname, hash } = useLocation()
@@ -51,6 +54,9 @@ export default function App() {
             <Route path="/startups/:slug/edit" element={<EditStartupPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/signup" element={<SignupPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/publish" element={<PublishStartupPage />} />
             <Route path="/blog" element={<BlogPage />} />

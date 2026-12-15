@@ -12,6 +12,11 @@ Already wired and env-gated: Resend email, Cloudflare R2 / S3 uploads, Sentry
 error monitoring, and Cloudflare Turnstile. Each one stays off until its
 variables are present, so the app runs without any keys.
 
+**Resend is the first key to configure for a real launch.** New accounts must
+confirm their email before publishing, funding, or requesting help. Without
+Resend the outbox logs the message and marks it skipped, so nobody can receive
+the verification or password-reset link.
+
 > Never commit `.env`. Use your host’s secret manager (Render/Fly/Railway
 > secrets, AWS Secrets Manager, Doppler, or 1Password Environments).
 
@@ -19,11 +24,39 @@ variables are present, so the app runs without any keys.
 
 ## Phase 1 — required before taking real users
 
-### 1. Payments — Stripe (global) or Razorpay (India-first)
+### 1. Transactional email — Resend
 
-This is the most important key. Today a funding commitment is a recorded pledge;
-no money moves. Real funding needs a payment provider, a webhook, and a ledger
-state machine (`pending → settled | failed`).
+Already wired through an outbox in `server/services/notification-service.ts`.
+Without a key, messages are logged and marked `skipped`. Email verification and
+password reset both depend on delivery: the raw tokens exist only in the email,
+and the database stores just their SHA-256 hashes.
+
+1. Create an API key: https://resend.com/api-keys.
+2. Add your sending domain and publish the DNS records Resend shows (SPF, DKIM,
+   and a DMARC policy). Wait for verification.
+3. Set `EMAIL_FROM` to an address on that verified domain.
+4. In production, set `APP_ORIGIN` to the exact public HTTPS origin. Email links
+   are built as `APP_ORIGIN/verify-email?token=...` and
+   `APP_ORIGIN/reset-password?token=...`.
+
+| Variable | Notes |
+| --- | --- |
+| `RESEND_API_KEY=re_...` | server only |
+| `EMAIL_FROM=Ellipse <hello@ellipse.io>` | domain must be verified in Resend |
+
+Test both flows after configuring: sign up, click the verification link, sign
+out, request a password reset, use the link, and confirm the old session is
+revoked. Verification links last 24 hours; reset links last 30 minutes and are
+single-use.
+
+Alternatives: Postmark (best deliverability), Amazon SES (cheapest at scale),
+SendGrid. Keep the outbox interface if you switch providers.
+
+### 2. Payments — Stripe (global) or Razorpay (India-first)
+
+This is the key that turns funding pledges into money. Today a funding
+commitment is a recorded pledge; no money moves. Real funding needs a payment
+provider, a webhook, and a ledger state machine (`pending → settled | failed`).
 
 | Variable | Where |
 | --- | --- |
@@ -42,19 +75,6 @@ On `payment_intent.succeeded`, insert the `funding` row and update
 **Choose Razorpay instead** if the company is India-first:
 `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
 Razorpay supports UPI, cards, and netbanking better for Indian backers.
-
-### 2. Transactional email — Resend
-
-Already wired through an outbox in `server/services/notification-service.ts`.
-Without a key, messages are logged and marked `skipped`.
-
-| Variable | Notes |
-| --- | --- |
-| `RESEND_API_KEY=re_...` | https://resend.com/api-keys |
-| `EMAIL_FROM=Ellipse <hello@ellipse.io>` | domain must be verified in Resend |
-
-Verify SPF, DKIM, and DMARC for the sending domain before launch. Alternatives:
-Postmark (best deliverability), Amazon SES (cheapest at scale), SendGrid.
 
 ### 3. Object storage — Cloudflare R2 (recommended) or AWS S3
 
@@ -201,8 +221,9 @@ cache results, and never send private pitch-deck contents without consent.
 
 If you want the shortest path to a real launch:
 
-1. **Stripe** (or Razorpay for India) — money.
-2. **Resend** — verification, welcome, funding, help emails.
+1. **Resend** — verification, password reset, funding, and help emails. This is
+   required before accepting signups because publishing is gated on verification.
+2. **Stripe** (or Razorpay for India) — money.
 3. **Cloudflare R2** — logos, covers, pitch decks.
 4. **Sentry** — errors before users report them.
 5. **Cloudflare Turnstile** — stop signup and pledge abuse.

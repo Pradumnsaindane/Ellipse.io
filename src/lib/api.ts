@@ -127,6 +127,23 @@ export const api = {
       body: JSON.stringify({ name, email, password, turnstileToken }),
     }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  verifyEmail: (token: string) =>
+    request<{ ok: boolean }>('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+  resendVerification: () =>
+    request<{ ok: boolean }>('/auth/resend-verification', { method: 'POST' }),
+  forgotPassword: (email: string, turnstileToken?: string) =>
+    request<{ ok: boolean }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, turnstileToken }),
+    }),
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, password }),
+    }),
 
   listStartups: (params: ListStartupParams = {}) => {
     const search = new URLSearchParams()

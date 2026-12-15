@@ -17,6 +17,12 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const next = safeNextPath(params.get('next'))
+  const notice =
+    params.get('reset') === '1'
+      ? 'Password updated. Sign in with your new password.'
+      : params.get('verified') === '1'
+        ? 'Email verified. Sign in to continue.'
+        : null
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -81,6 +87,14 @@ export default function LoginPage() {
       }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {notice ? (
+          <p
+            className="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-[12px] text-emerald-800"
+            role="status"
+          >
+            {notice}
+          </p>
+        ) : null}
         <Field label="Email" htmlFor="email" required>
           <div className="relative">
             <Mail className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
@@ -113,6 +127,15 @@ export default function LoginPage() {
           </div>
         </Field>
 
+        <div className="-mt-1 flex justify-end">
+          <Link
+            to="/forgot-password"
+            className="text-[11px] font-medium text-muted hover:text-ink hover:underline"
+          >
+            Forgot password?
+          </Link>
+        </div>
+
         <TurnstileWidget key={captchaKey} onToken={setCaptchaToken} />
 
         {error ? (
@@ -132,15 +155,19 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      <button
-        type="button"
-        onClick={useDemo}
-        className="mt-4 w-full rounded-xl border border-dashed border-line bg-panel/60 px-3.5 py-3 text-left text-[11px] leading-relaxed text-muted transition-colors hover:border-zinc-300 hover:text-ink"
-      >
-        <span className="font-semibold text-ink">Use the demo founder account</span>
-        <br />
-        maya@ellipse.dev · Password123!
-      </button>
+      {/* Local convenience only. Production builds remove this shared-password
+          prefill, so every deployment must use real per-user credentials. */}
+      {import.meta.env.DEV ? (
+        <button
+          type="button"
+          onClick={useDemo}
+          className="mt-4 w-full rounded-xl border border-dashed border-line bg-panel/60 px-3.5 py-3 text-left text-[11px] leading-relaxed text-muted transition-colors hover:border-zinc-300 hover:text-ink"
+        >
+          <span className="font-semibold text-ink">Use the seeded local account</span>
+          <br />
+          maya@ellipse.dev · Password123!
+        </button>
+      ) : null}
 
       <p className="mt-6 text-center text-[10px] leading-relaxed text-subtle">
         By continuing, you agree to the Ellipse Terms and Privacy Policy.

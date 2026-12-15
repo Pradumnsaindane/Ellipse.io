@@ -38,7 +38,10 @@ All seeded accounts use the password **`Password123!`**.
 | `sam@ellipse.dev` | Sam Rivera | Orbit Robotics |
 | `noor@ellipse.dev` | Noor Haddad | Craftly |
 
-The login page also includes a one-click demo-account button. New accounts can be created from `/signup`.
+Seeded accounts are marked email-verified so every flow works immediately. The
+login page shows a one-click prefill only in local development; production
+builds require real credentials. New accounts can be created from `/signup` and
+must confirm their email before publishing, funding, or requesting help.
 
 ### Demo mode
 
@@ -133,6 +136,14 @@ Each published startup has a full profile at `/startups/:slug`:
 - A live profile preview, publishing checklist, and saved progress
 - Edit and delete flows from `/dashboard` and `/startups/:slug/edit`
 
+### Accounts and recovery
+
+- `/signup` creates an account, signs it in, and emails a 24-hour verification link
+- Unverified accounts can browse and edit their profile; publishing, funding, and help return `403 EMAIL_NOT_VERIFIED`
+- A persistent banner and `/verify-email` page resend verification without losing the session
+- `/forgot-password` sends a 30-minute, single-use reset link; unknown addresses get the same response
+- `/reset-password` sets a new password, verifies the address, and signs out every existing session
+
 ### Dashboard
 
 - Personal stats: total raised, unique backers, active startups, open help requests
@@ -185,8 +196,9 @@ server/
 
 | Table | Purpose |
 | --- | --- |
-| `users` | Founders and backers; scrypt password hashes, avatar, bio, role |
+| `users` | Founders and backers; scrypt password hashes, avatar, bio, role, `email_verified_at` |
 | `sessions` | Hashed session tokens with expiry |
+| `auth_tokens` | Hashed, single-use email-verification and password-reset tokens with expiry |
 | `startups` | Company profile, story fields, goal/funded cents, status, owner |
 | `funding` | Individual commitments with amount, note, investor, timestamp |
 | `help_requests` | Structured offers of help with contact email and status |
@@ -206,7 +218,11 @@ Money is stored in integer cents. Funding inserts and the startup total update h
 | `POST` | `/api/auth/register` | Create account + session |
 | `POST` | `/api/auth/login` | Rate-limited sign-in |
 | `POST` | `/api/auth/logout` | Destroy session |
-| `GET` | `/api/auth/me` | Current user |
+| `GET` | `/api/auth/me` | Current user, including `emailVerified` |
+| `POST` | `/api/auth/verify-email` | Consume a single-use verification token |
+| `POST` | `/api/auth/resend-verification` | Resend the verification link (signed in, rate-limited) |
+| `POST` | `/api/auth/forgot-password` | Queue a reset link; always returns the same response |
+| `POST` | `/api/auth/reset-password` | Set a new password; revokes every session |
 | `GET` | `/api/startups` | Search, filters, sort, pagination |
 | `GET` | `/api/startups/featured` | Top funded published startups |
 | `GET` | `/api/startups/:slug` | Profile + recent backers; owner sees drafts |
@@ -225,14 +241,18 @@ Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the sa
 ### Security
 
 - HttpOnly, SameSite=Lax cookies; `Secure` automatically enabled when `NODE_ENV=production`
+- `__Host-` session cookie prefix in production, blocking sibling-subdomain cookie injection
 - scrypt password hashing with per-user salts, timing-safe comparison, and a dummy hash so unregistered emails take the same time as wrong passwords
-- Session rotation on login, server-side revocation on logout, hourly purge of expired sessions
+- Email verification with hashed, single-use, expiring tokens; publishing, funding, and help require a verified address
+- Password reset with hashed, single-use, 30-minute tokens; a reset revokes every session and verifies the address
+- Session rotation on login, server-side revocation on logout, hourly purge of expired sessions and auth tokens
+- Per-IP and per-account login throttles; registration, recovery, resend, upload, funding, and help limits
 - Zod schemas on every write path, including a dedicated PATCH schema that cannot reset omitted fields
 - Helmet headers, strict production CSP, `x-powered-by` disabled, request body limits, trusted proxy setting
 - Origin allowlist on every unsafe method, closing the CSRF gap left by SameSite=Lax
 - Global API rate limit plus a stricter auth limiter; reads of `/auth/me` are exempt
 - Ownership checks on update, delete, and draft access
-- Upload MIME allowlist, magic-byte content checks, and an 8 MB limit; PDFs are served as attachments
+- Upload MIME allowlist, magic-byte content checks, an 8 MB limit, a per-account request cap, and a 100 MB/hour byte budget; PDFs are served as attachments
 - R2/S3 uploads only after validation, with date-prefixed immutable keys and a local fallback for development
 - Turnstile CAPTCHA on registration, login, funding, and help; verification fails closed during a provider outage
 - Sentry captures unexpected 5xx errors with a request id but never request bodies, cookies, or passwords
@@ -261,18 +281,19 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 
 ```bash
 npm run build   # frontend + server type-check, production bundle
-npm test        # 22 integration/unit tests against a throwaway database
+npm test        # 24 integration/unit tests against a throwaway database
 npm run lint
 ```
 
 The suite covers health/readiness (including writable storage), registration
-and duplicate email, every seeded user signing in with their own email, session
-cookies and rotation, demo-mode auto sign-in and dashboard access, draft privacy,
-publishing, funding transaction + idempotent replay + self-funding rejection,
-help requests, dashboard aggregation, search escaping, upload content spoofing,
-object-storage key generation, Turnstile’s missing-token rejection, origin
-rejection, logout revocation, audit writes, production demo/seeding refusal, and
-the shared 404 envelope.
+and duplicate email, email-verification gating and single-use links, password
+reset and session revocation, every seeded user signing in with their own email,
+session cookies and rotation, demo-mode auto sign-in and dashboard access, draft
+privacy, publishing, funding transaction + idempotent replay + self-funding
+rejection, help requests, dashboard aggregation, search escaping, upload content
+spoofing, object-storage key generation, Turnstile’s missing-token rejection,
+origin rejection, logout revocation, audit writes, production demo/seeding
+refusal, and the shared 404 envelope.
 
 ## Notes
 

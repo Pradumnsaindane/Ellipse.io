@@ -3,6 +3,7 @@ import {
   Compass,
   LayoutDashboard,
   LogOut,
+  MailWarning,
   Menu,
   PlusCircle,
   Rss,
@@ -33,12 +34,13 @@ const pageItems = [
 ]
 
 export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app' }) {
-  const { user, logout, demoMode } = useAuth()
+  const { user, logout, demoMode, resendVerification } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [pagesOpen, setPagesOpen] = useState(false)
   const [userOpen, setUserOpen] = useState(false)
+  const [resending, setResending] = useState(false)
   const pagesRef = useRef<HTMLDivElement>(null)
   const userRef = useRef<HTMLDivElement>(null)
 
@@ -73,6 +75,18 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
       document.removeEventListener('keydown', handleKey)
     }
   }, [mobileOpen])
+
+  const handleResendVerification = async () => {
+    setResending(true)
+    try {
+      await resendVerification()
+      toast.success('Verification email sent. Check your inbox.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not send the email.')
+    } finally {
+      setResending(false)
+    }
+  }
 
   const handleLogout = async () => {
     try {
@@ -227,6 +241,37 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
           </div>
         </div>
       </div>
+
+      {user && !user.emailVerified && !demoMode ? (
+        <div
+          className={cn(
+            variant === 'app'
+              ? 'border-b border-amber-200 bg-amber-50'
+              : 'container-page mt-2',
+          )}
+        >
+          <div
+            className={cn(
+              'flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 py-2 text-center text-[11px]',
+              variant === 'landing' &&
+                'rounded-full border border-amber-200 bg-amber-50/95 shadow-sm backdrop-blur',
+            )}
+          >
+            <MailWarning className="size-3.5 text-amber-700" aria-hidden="true" />
+            <span className="text-amber-900">
+              Verify your email to publish startups, fund founders, and request help.
+            </span>
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={resending}
+              className="font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-950 disabled:opacity-60"
+            >
+              {resending ? 'Sending…' : 'Resend email'}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {mobileOpen ? (
         <div id="mobile-menu" className="container-page mt-2 lg:hidden">

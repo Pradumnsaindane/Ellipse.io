@@ -6,6 +6,7 @@ export interface User {
   bio: string | null
   role: string
   createdAt: string
+  emailVerified: boolean
 }
 
 export interface PublicUser {

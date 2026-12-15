@@ -1,14 +1,21 @@
 import { Router } from 'express'
-import { clearSessionCookie, SESSION_COOKIE, setSessionCookie } from '../auth.ts'
+import { clearSessionCookie, requireAuth, SESSION_COOKIE, setSessionCookie } from '../auth.ts'
 import { config } from '../config.ts'
 import { parseBody } from '../lib.ts'
 import { auditContext, recordAudit } from '../services/audit-service.ts'
 import {
   authenticate,
+  forgotPasswordSchema,
   loginSchema,
   logoutUser,
   registerSchema,
   registerUser,
+  requestPasswordReset,
+  resendVerificationEmail,
+  resetPassword,
+  resetPasswordSchema,
+  verifyEmailSchema,
+  verifyEmailToken,
 } from '../services/auth-service.ts'
 import { verifyTurnstile } from '../services/turnstile-service.ts'
 
@@ -72,4 +79,70 @@ authRouter.post('/logout', (req, res) => {
 
 authRouter.get('/me', (req, res) => {
   res.json({ user: req.user, demoMode: config.demoMode })
+})
+
+authRouter.post('/verify-email', (req, res) => {
+  const data = parseBody(verifyEmailSchema, req.body)
+  const userId = verifyEmailToken(data.token)
+
+  recordAudit({
+    actorId: userId,
+    action: 'auth.email_verified',
+    entityType: 'user',
+    entityId: userId,
+    context: auditContext(req),
+  })
+
+  res.json({ ok: true })
+})
+
+authRouter.post('/resend-verification', requireAuth, (req, res) => {
+  const user = req.user!
+  const queued = resendVerificationEmail(user.id)
+
+  if (queued) {
+    recordAudit({
+      actorId: user.id,
+      action: 'auth.verification_resent',
+      entityType: 'user',
+      entityId: user.id,
+      context: auditContext(req),
+    })
+  }
+
+  // The response is identical when the account is already verified or the
+  // one-minute cooldown suppressed a duplicate, so the endpoint is not an
+  // account-state oracle.
+  res.json({ ok: true })
+})
+
+authRouter.post('/forgot-password', async (req, res) => {
+  const data = parseBody(forgotPasswordSchema, req.body)
+  await verifyTurnstile(data.turnstileToken, req.ip)
+  requestPasswordReset(data.email)
+
+  recordAudit({
+    action: 'auth.password_reset_requested',
+    entityType: 'email',
+    context: auditContext(req),
+  })
+
+  // Deliberately identical for registered and unknown addresses.
+  res.json({ ok: true })
+})
+
+authRouter.post('/reset-password', async (req, res) => {
+  const data = parseBody(resetPasswordSchema, req.body)
+  const userId = await resetPassword(data.token, data.password)
+
+  recordAudit({
+    actorId: userId,
+    action: 'auth.password_reset',
+    entityType: 'user',
+    entityId: userId,
+    context: auditContext(req),
+  })
+
+  clearSessionCookie(res)
+  res.json({ ok: true })
 })
