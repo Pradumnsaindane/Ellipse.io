@@ -78,7 +78,11 @@ authRouter.post('/logout', (req, res) => {
 })
 
 authRouter.get('/me', (req, res) => {
-  res.json({ user: req.user, demoMode: config.demoMode })
+  res.json({
+    user: req.user,
+    demoMode: config.demoMode,
+    emailVerificationRequired: config.emailVerificationRequired,
+  })
 })
 
 authRouter.post('/verify-email', (req, res) => {

@@ -49,6 +49,12 @@ const envSchema = z.object({
   /** Auto-sign every visitor in as the demo founder; off by default in production. */
   DEMO_MODE: z.enum(['true', 'false']).optional(),
   DEMO_USER_EMAIL: z.string().trim().optional(),
+  /**
+   * Temporary escape hatch: when exactly 'false', unverified accounts may use
+   * the routes normally gated by requireVerifiedEmail. Unset/'true' (the
+   * default) keeps verification mandatory. Any other value is rejected.
+   */
+  EMAIL_VERIFICATION_REQUIRED: z.enum(['true', 'false']).optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   APP_VERSION: z.string().trim().default('0.2.0'),
 
@@ -96,6 +102,15 @@ if (demoMode && isProduction) {
 if (isProduction && env.SEED_DEMO_DATA === 'true') {
   throw new Error(
     'SEED_DEMO_DATA=true is not allowed in production: it inserts known-password accounts into the live database. Create the first real account through /signup.',
+  )
+}
+
+/** Defaults to true; only the exact string 'false' makes verification optional. */
+const emailVerificationRequired = env.EMAIL_VERIFICATION_REQUIRED !== 'false'
+
+if (isProduction && !emailVerificationRequired) {
+  console.warn(
+    'EMAIL_VERIFICATION_REQUIRED=false: email verification is OPTIONAL in production — unverified accounts can publish startups, fund founders, and request help. This is a temporary measure; set EMAIL_VERIFICATION_REQUIRED=true once email delivery is fixed.',
   )
 }
 
@@ -289,6 +304,7 @@ export const config = Object.freeze({
   uploadsDir: resolve(projectRoot, env.UPLOAD_DIR ?? 'server/uploads'),
   seedDemoData,
   demoMode,
+  emailVerificationRequired,
   demoUserEmail: (env.DEMO_USER_EMAIL || 'maya@ellipse.dev').toLowerCase(),
   logLevel: env.LOG_LEVEL,
   version: env.APP_VERSION,

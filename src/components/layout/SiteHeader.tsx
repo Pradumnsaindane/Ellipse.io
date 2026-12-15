@@ -34,7 +34,7 @@ const pageItems = [
 ]
 
 export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app' }) {
-  const { user, logout, demoMode, resendVerification } = useAuth()
+  const { user, logout, demoMode, emailVerificationRequired, resendVerification } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -259,7 +259,9 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
           >
             <MailWarning className="size-3.5 text-amber-700" aria-hidden="true" />
             <span className="text-amber-900">
-              Verify your email to publish startups, fund founders, and request help.
+              {emailVerificationRequired
+                ? 'Verify your email to publish startups, fund founders, and request help.'
+                : 'Please verify your email when you can — check your inbox or spam folder.'}
             </span>
             <button
               type="button"

@@ -7,18 +7,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [demoMode, setDemoMode] = useState(false)
+  const [emailVerificationRequired, setEmailVerificationRequired] = useState(true)
 
   const refresh = useCallback(async () => {
     try {
       const result = await api.me()
       setUser(result.user)
       setDemoMode(result.demoMode)
+      setEmailVerificationRequired(result.emailVerificationRequired)
     } catch (error) {
       // A network blip or 5xx must not sign anyone out. Only an explicit auth
       // rejection clears the session.
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         setUser(null)
         setDemoMode(false)
+        setEmailVerificationRequired(true)
       }
     } finally {
       queueMicrotask(() => setLoading(false))
@@ -87,13 +90,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       demoMode,
+      emailVerificationRequired,
       login,
       register,
       logout,
       refresh,
       resendVerification,
     }),
-    [user, loading, demoMode, login, register, logout, refresh, resendVerification],
+    [user, loading, demoMode, emailVerificationRequired, login, register, logout, refresh, resendVerification],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -389,6 +389,37 @@ test('help requests are stored once and surface on the founder dashboard', async
   assert.equal(field(investorDashboard.body, 'investments', '0', 'amount'), 1000)
 })
 
+test('mandatory verification mode: anonymous and non-owner access remain denied', async () => {
+  const meFlag = await call('/auth/me', { cookie: founderCookie })
+  assert.equal(field(meFlag.body, 'emailVerificationRequired'), true)
+
+  const anonCreate = await call('/startups', { method: 'POST', body: {} })
+  assert.equal(anonCreate.status, 401)
+  assert.equal(field(anonCreate.body, 'error', 'code'), 'UNAUTHORIZED')
+
+  const anonFund = await call(`/startups/${startupId}/fund`, {
+    method: 'POST',
+    body: { amount: 100, message: '' },
+  })
+  assert.equal(anonFund.status, 401)
+  assert.equal(field(anonFund.body, 'error', 'code'), 'UNAUTHORIZED')
+
+  const nonOwnerPatch = await call(`/startups/${startupId}`, {
+    method: 'PATCH',
+    cookie: investorCookie,
+    body: { tagline: 'A tagline that is long enough to be valid.' },
+  })
+  assert.equal(nonOwnerPatch.status, 403)
+  assert.equal(field(nonOwnerPatch.body, 'error', 'code'), 'FORBIDDEN')
+
+  const nonOwnerDelete = await call(`/startups/${startupId}`, {
+    method: 'DELETE',
+    cookie: investorCookie,
+  })
+  assert.equal(nonOwnerDelete.status, 403)
+  assert.equal(field(nonOwnerDelete.body, 'error', 'code'), 'FORBIDDEN')
+})
+
 test('explore search, filters, and wildcard escaping work', async () => {
   const search = await call('/startups?q=Aurora&category=AI%20%26%20ML&sort=trending')
   assert.equal(search.status, 200)

@@ -339,6 +339,12 @@ stay the same.
 
 - `NODE_ENV=production`, HTTPS everywhere, correct `APP_ORIGIN`.
 - `DEMO_MODE=false` and `SEED_DEMO_DATA=false`.
+- Email verification is required by default. `EMAIL_VERIFICATION_REQUIRED=false`
+  temporarily lets unverified accounts publish, fund, and request help (the
+  reminder banner still shows; accounts are *not* marked verified). Use it
+  only while email delivery is being repaired, heed the loud startup
+  warning, and restore `true` (or unset it) once Resend delivery works —
+  the three gated routes re-block unverified accounts immediately.
 - Do not seed demo accounts; production refuses `SEED_DEMO_DATA=true`.
 - Never run `npm run db:seed:force` or `npm run db:reset` against production
   casually; both delete real users and startups. The scripts enforce this:

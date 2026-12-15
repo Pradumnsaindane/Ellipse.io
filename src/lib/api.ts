@@ -115,7 +115,10 @@ function idempotencyHeader(key?: string): Record<string, string> {
 }
 
 export const api = {
-  me: () => request<{ user: User | null; demoMode: boolean }>('/auth/me'),
+  me: () =>
+    request<{ user: User | null; demoMode: boolean; emailVerificationRequired: boolean }>(
+      '/auth/me',
+    ),
   login: (email: string, password: string, turnstileToken?: string) =>
     request<{ user: User }>('/auth/login', {
       method: 'POST',

@@ -176,13 +176,18 @@ export function authUser(req: Request): AuthUser {
  * Publishing and money-like actions require proof that the account owns its
  * email address. Ownership of existing accounts is grandfathered by migration
  * 003; only new registrations start unverified.
+ *
+ * Temporary escape hatch: when EMAIL_VERIFICATION_REQUIRED=false, this gate
+ * is bypassed (authentication is still required). Verification state itself
+ * is never altered by the bypass — accounts remain unverified until they
+ * confirm via the token flow or a password reset.
  */
 export function requireVerifiedEmail(req: Request, _res: Response, next: NextFunction): void {
   if (!req.user) {
     next(new HttpError(401, 'UNAUTHORIZED', 'Please sign in to continue.'))
     return
   }
-  if (!req.user.emailVerified) {
+  if (config.emailVerificationRequired && !req.user.emailVerified) {
     next(
       new HttpError(
         403,

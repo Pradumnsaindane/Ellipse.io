@@ -6,6 +6,8 @@ export interface AuthContextValue {
   loading: boolean
   /** True when the API auto-signs visitors in as the demo founder. */
   demoMode: boolean
+  /** False only while the temporary optional-verification mode is enabled. */
+  emailVerificationRequired: boolean
   login: (email: string, password: string, turnstileToken?: string) => Promise<User>
   register: (
     name: string,

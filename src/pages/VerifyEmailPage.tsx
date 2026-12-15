@@ -15,7 +15,7 @@ export default function VerifyEmailPage() {
   usePageTitle('Verify your email')
   const [params] = useSearchParams()
   const token = params.get('token')
-  const { user, refresh, resendVerification } = useAuth()
+  const { user, refresh, resendVerification, emailVerificationRequired } = useAuth()
   // Verification is a deliberate POST, never an effect. Corporate mail
   // scanners prefetch links and can execute page scripts; a scanner must not
   // be able to consume this single-use token before the person clicks.
@@ -145,7 +145,11 @@ export default function VerifyEmailPage() {
   return (
     <AuthLayout
       title="Confirm your email"
-      subtitle="One click confirms this address and unlocks publishing, funding, and help requests."
+      subtitle={
+        emailVerificationRequired
+          ? 'One click confirms this address and unlocks publishing, funding, and help requests.'
+          : 'One click confirms this address. You can already use Ellipse without verifying.'
+      }
       footer={
         <p className="text-center text-[12px] text-muted">
           Wrong account?{' '}
