@@ -210,7 +210,7 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   if (error instanceof multer.MulterError) {
     const message =
       error.code === 'LIMIT_FILE_SIZE'
-        ? 'Files must be 8 MB or smaller.'
+        ? `Files must be ${config.storage.maxUploadMb} MB or smaller.`
         : error.code === 'LIMIT_FILE_COUNT' || error.code === 'LIMIT_UNEXPECTED_FILE'
           ? 'Upload exactly one file in the "file" field.'
           : 'The file could not be uploaded.'

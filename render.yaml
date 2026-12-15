@@ -1,0 +1,68 @@
+# Render Blueprint for Ellipse.io — preparation only.
+# Creating/applying this Blueprint in the Render dashboard is a separate,
+# explicit deployment step (see docs/DEPLOYMENT.md). Nothing deploys just
+# because this file exists in the repo.
+#
+# No secret values belong in this file: entries marked `sync: false` are
+# prompted for in the dashboard at Blueprint apply time and stored by Render.
+# PORT is injected by Render at runtime — never set it here or in the
+# dashboard. HOST=0.0.0.0 and the /data paths come from the Dockerfile, and
+# are repeated below as runtime env for clarity.
+
+services:
+  - type: web
+    name: ellipse
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health/ready
+    disk:
+      name: ellipse-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      # Runtime configuration
+      - key: NODE_ENV
+        value: production
+      - key: APP_ORIGIN
+        sync: false
+      - key: DATABASE_PATH
+        value: /data/ellipse.db
+      - key: UPLOAD_DIR
+        value: /data/uploads
+      - key: TRUST_PROXY
+        value: "1"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # Supabase Storage (private bucket). Leave all three unset to use the
+      # persistent disk instead; partial configuration refuses to boot.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        sync: false
+      # Cloudflare Turnstile: set secret + site key together, with the
+      # production hostname(s) in the allowlist, or leave both unset.
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: TURNSTILE_ALLOWED_HOSTNAMES
+        sync: false
+      # Error monitoring (GlitchTip/Sentry-compatible). Backend DSN is a
+      # runtime variable; the browser DSN below is build-time (see note).
+      - key: SENTRY_DSN
+        sync: false
+      # Build-time public variables: these must be present when the Docker
+      # image is built to reach the frontend bundle. Changing them requires
+      # a rebuild/redeploy, not just a restart.
+      - key: VITE_TURNSTILE_SITE_KEY
+        sync: false
+      - key: VITE_SENTRY_DSN
+        sync: false
+    # Stripe is intentionally not declared: PAYMENTS_PROVIDER defaults to
+    # manual in the app. To enable Stripe later, add PAYMENTS_PROVIDER=stripe
+    # plus STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the dashboard, and
+    # register https://<your-service-domain>/api/webhooks/stripe as the
+    # webhook endpoint (see docs/DEPLOYMENT.md).

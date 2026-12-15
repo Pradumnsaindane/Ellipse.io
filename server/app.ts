@@ -12,12 +12,23 @@ import { corsPolicy, errorHandler, originGuard, requestContext } from './http.ts
 import { authRouter } from './routes/auth.ts'
 import { dashboardRouter } from './routes/dashboard.ts'
 import { startupsRouter } from './routes/startups.ts'
-import { uploadsRouter } from './routes/uploads.ts'
+import { filesRouter, uploadsRouter } from './routes/uploads.ts'
+import { webhooksRouter } from './routes/webhooks.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
 
 function securityHeaders() {
+  // Allow the configured error-monitoring ingest origin (GlitchTip or
+  // Sentry DSN host) without opening connectSrc to arbitrary hosts.
+  let dsnOrigin: string | null = null
+  if (config.sentry.dsn) {
+    try {
+      dsnOrigin = new URL(config.sentry.dsn).origin
+    } catch {
+      dsnOrigin = null
+    }
+  }
   return helmet({
     // The Vite dev server serves the SPA, so CSP is only meaningful when this
     // process also serves the production build.
@@ -34,8 +45,11 @@ function securityHeaders() {
               "'self'",
               'https://challenges.cloudflare.com',
               // The browser DSN is inlined at build time, so the server cannot
-              // always see it. Allow Sentry ingest whenever monitoring is used.
+              // always see it. Allow the configured ingest origin plus the
+              // hosted Sentry/GlitchTip patterns.
+              ...(dsnOrigin ? [dsnOrigin] : []),
               'https://*.sentry.io',
+              'https://*.glitchtip.com',
             ],
             frameSrc: ['https://challenges.cloudflare.com'],
             objectSrc: ["'none'"],
@@ -233,6 +247,10 @@ export function createApp(): express.Express {
   app.use(corsPolicy)
   app.use(originGuard)
 
+  // Stripe webhooks are signature-checked over the exact raw bytes, so this
+  // parser must run before the JSON parser below.
+  app.use('/api/webhooks', express.raw({ type: 'application/json', limit: '1mb' }), webhooksRouter)
+
   app.use(express.json({ limit: '2mb' }))
   app.use(express.urlencoded({ extended: false, limit: '2mb' }))
   app.use(cookieParser())
@@ -292,6 +310,7 @@ export function createApp(): express.Express {
   app.use('/api/startups', apiLimiter, startupsRouter)
   app.use('/api/dashboard', apiLimiter, dashboardRouter)
   app.use('/api/uploads', uploadLimiter, apiLimiter, uploadsRouter)
+  app.use('/api/files', apiLimiter, filesRouter)
 
   app.use(
     '/uploads',

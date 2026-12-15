@@ -101,6 +101,28 @@ export default function StartupDetailPage() {
     }
   }, [slug, user?.email])
 
+  // Returning from Stripe hosted checkout. The URL alone proves nothing —
+  // the funding total updates once Stripe's signed webhook settles — so the
+  // copy says "confirming", and the param is scrubbed from the address bar.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const payment = params.get('payment')
+    if (!payment) return
+    if (payment === 'success') {
+      toast.info('Payment received — confirming with Stripe.', {
+        description: 'This page updates once Stripe confirms your funding.',
+      })
+    } else if (payment === 'cancelled') {
+      toast.info('Checkout cancelled.', {
+        description: 'No charge was made. You can try again whenever you are ready.',
+      })
+    }
+    params.delete('payment')
+    const query = params.toString()
+    navigate(`${location.pathname}${query ? `?${query}` : ''}`, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const requireUser = (): boolean => {
     if (authLoading) {
       toast.info('Checking your session. Try again in a moment.')
@@ -140,13 +162,25 @@ export default function StartupDetailPage() {
         fundCaptchaToken ?? undefined,
         fundIdempotencyKey,
       )
+      if (result.checkoutUrl) {
+        // Stripe hosted checkout: the browser leaves the app and the pledge
+        // settles only when Stripe's signed webhook arrives.
+        window.location.href = result.checkoutUrl
+        return
+      }
+      if (result.funded === undefined || result.fundingGoal === undefined || result.progress === undefined) {
+        throw new Error('Unexpected response from the server.')
+      }
+      const funded = result.funded
+      const fundingGoal = result.fundingGoal
+      const progress = result.progress
       setStartup((current) =>
         current
           ? {
               ...current,
-              funded: result.funded,
-              fundingGoal: result.fundingGoal,
-              progress: result.progress,
+              funded,
+              fundingGoal,
+              progress,
               investorCount: current.investorCount + 1,
               recentInvestors: user
                 ? [

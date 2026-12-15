@@ -19,6 +19,11 @@ import {
   updateStartup,
   updateStartupSchema,
 } from '../services/startup-service.ts'
+import {
+  createPendingFunding,
+  createStripeCheckout,
+  isStripeEnabled,
+} from '../services/payment-service.ts'
 import { verifyTurnstile } from '../services/turnstile-service.ts'
 
 export const startupsRouter = Router()
@@ -119,6 +124,34 @@ startupsRouter.post(
 
     // The one-time CAPTCHA token must not be part of the idempotency hash.
     const payload = { amount: data.amount, message: data.message }
+
+    if (isStripeEnabled()) {
+      // Stripe path: record a pending pledge, open a Checkout session, and
+      // credit the startup only when the signed webhook settles the row.
+      // Stripe-side idempotency is keyed by the funding id, so a retry
+      // cannot create a second payable session for the same pledge.
+      const pending = createPendingFunding(
+        startupId,
+        user.id,
+        payload.amount,
+        payload.message || null,
+      )
+      const checkout = await createStripeCheckout(pending, pending.name, pending.currency)
+      recordAudit({
+        actorId: user.id,
+        action: 'funding.checkout_created',
+        entityType: 'startup',
+        entityId: startupId,
+        metadata: { amount: payload.amount, pledgeId: pending.id },
+        context: auditContext(req),
+      })
+      res.status(201).json({
+        checkoutUrl: checkout.checkoutUrl,
+        provider: 'stripe',
+        pledge: { id: pending.id, amount: pending.amount, createdAt: pending.createdAt },
+      })
+      return
+    }
 
     const result = withIdempotency({
       userId: user.id,

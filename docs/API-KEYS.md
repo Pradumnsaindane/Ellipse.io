@@ -8,9 +8,10 @@ You only need keys when a capability moves from “demo” to “production.” 
 document lists them in the order they should be added, the exact variables, and
 where each one plugs into the code.
 
-Already wired and env-gated: Resend email, Cloudflare R2 / S3 uploads, Sentry
-error monitoring, and Cloudflare Turnstile. Each one stays off until its
-variables are present, so the app runs without any keys.
+Already wired and env-gated: Resend email, Supabase Storage uploads, Stripe
+Checkout payments, Sentry-compatible error monitoring (GlitchTip or Sentry),
+and Cloudflare Turnstile. Each one stays off until its variables are
+present, so the app runs without any keys.
 
 **Resend is the first key to configure for a real launch.** New accounts must
 confirm their email before publishing, funding, or requesting help. Without
@@ -52,86 +53,99 @@ single-use.
 Alternatives: Postmark (best deliverability), Amazon SES (cheapest at scale),
 SendGrid. Keep the outbox interface if you switch providers.
 
-### 2. Payments — Stripe (global) or Razorpay (India-first)
+### 2. Payments — Stripe Checkout (wired)
 
-This is the key that turns funding pledges into money. Today a funding
-commitment is a recorded pledge; no money moves. Real funding needs a payment
-provider, a webhook, and a ledger state machine (`pending → settled | failed`).
+**Wired:** `server/services/payment-service.ts` creates a hosted Checkout
+Session from a server-side `pending` funding row and settles it only when
+the signed `POST /api/webhooks/stripe` webhook arrives. Events are recorded
+in `payment_events` (primary key = Stripe event id) inside the same
+transaction that marks the row `settled` and increments
+`startups.funded_cents`, so Stripe retries can never double-credit. The
+browser redirect after payment proves nothing and is never trusted.
+`PAYMENTS_PROVIDER=manual` (the default) keeps recorded pledges with no
+money movement; Stripe activates only when **both** secrets are set.
 
 | Variable | Where |
 | --- | --- |
 | `PAYMENTS_PROVIDER=stripe` | `server/config.ts` |
-| `STRIPE_SECRET_KEY=sk_live_...` | server only |
+| `STRIPE_SECRET_KEY=sk_test_...` / `sk_live_...` | server only |
 | `STRIPE_WEBHOOK_SECRET=whsec_...` | webhook signature verification |
-| `VITE_STRIPE_PUBLISHABLE_KEY=pk_live_...` | frontend only |
+| `VITE_STRIPE_PUBLISHABLE_KEY=pk_...` | frontend only; not needed for Checkout redirects |
 
-**Integration seam:** add `server/services/payment-service.ts`, a
-`POST /api/startups/:id/fund/intent` route, and
-`POST /api/webhooks/stripe` (raw body, signature check, idempotent event table).
-On `payment_intent.succeeded`, insert the `funding` row and update
-`startups.funded_cents` in the same transaction that already exists in
-`recordFunding()`. Set `funding.status` to `settled`.
+**Dashboard step (required):** Stripe Dashboard → Developers → Webhooks →
+Add endpoint `https://<your-domain>/api/webhooks/stripe`, events
+`checkout.session.completed` and `checkout.session.expired`. Copy the
+signing secret (`whsec_...`) into `.env`. For local development use the
+Stripe CLI: `stripe listen --forward-to localhost:8787/api/webhooks/stripe`
+and copy the `whsec_` it prints. Test mode (`sk_test_...`) is enough to
+demo; go live only with live keys.
+
+Currencies USD/EUR/GBP/INR are all two-decimal in Stripe, matching the
+integer-cents storage.
 
 **Choose Razorpay instead** if the company is India-first:
 `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
 Razorpay supports UPI, cards, and netbanking better for Indian backers.
 
-### 3. Object storage — Cloudflare R2 (recommended) or AWS S3
+### 3. Object storage — Supabase Storage (private bucket)
 
-**Wired:** `server/services/storage-service.ts` writes to R2/S3 when all five
-values are set, otherwise to local `server/uploads`. The API still validates the
-MIME type, magic bytes, and 8 MB limit before any bytes leave the process.
+**Wired:** `server/services/storage-service.ts` writes to Supabase Storage
+when `SUPABASE_URL` + `SUPABASE_SECRET_KEY` are set, otherwise to local
+`server/uploads`. SQLite stays the primary database; it stores only the
+object key (inside the returned `/api/files/uploads/YYYY/MM/<uuid>.<ext>`
+path), never a signed URL. The bucket is **private**:
+`GET /api/files/<key>` validates the generated key shape and redirects to a
+fresh five-minute signed URL minted per request (PDF pitch decks require a
+signed-in user; images use unguessable UUID keys because they are branding
+assets on public startup pages). Deletion is owner-only via the `uploads`
+table. The API validates MIME type, magic bytes, and `MAX_UPLOAD_SIZE_MB`
+before any bytes leave the process.
 
-1. Cloudflare dashboard → **R2** → **Create bucket** (for example
-   `ellipse-uploads`).
-2. **Manage R2 API Tokens** → **Create API token** with *Object Read & Write*
-   limited to that bucket. Copy the access key id and secret (shown once).
-3. Bucket → **Settings** → **Public access** → connect a **custom domain** such
-   as `cdn.ellipse.io`. The `r2.dev` URL is rate-limited and not for production.
-4. Paste the values into `.env` (or your host’s secret manager) and restart.
+1. Supabase dashboard → **Storage** → **New bucket** (for example
+   `ellipse-uploads`) with **Public bucket OFF**.
+2. **Project Settings → API** → copy the Project URL and the secret /
+   service-role key (`sb_secret_...` or the legacy `service_role` JWT).
+   Server-only: never through a `VITE_*` variable.
+3. Paste the values into `.env` (or your host’s secret manager) and restart.
 
 | Variable | Notes |
 | --- | --- |
-| `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` | R2 endpoint, no bucket in the path |
-| `S3_REGION=auto` | required by R2; use the real region for AWS S3 |
-| `S3_BUCKET=ellipse-uploads` | bucket name |
-| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | R2 API token |
-| `S3_FORCE_PATH_STYLE=true` | R2 uses path-style; set `false` for AWS S3 |
-| `CDN_BASE_URL=https://cdn.ellipse.io` | public origin for returned URLs |
-
-Uploads are server-side `PutObjectCommand` calls, so the bucket needs **no CORS
-policy** for the web app. Objects are written under `uploads/YYYY/MM/` with
-immutable cache headers. Pitch decks are served as attachments.
+| `SUPABASE_URL=https://<project-ref>.supabase.co` | project URL |
+| `SUPABASE_SECRET_KEY=sb_secret_...` | server-only secret key |
+| `SUPABASE_STORAGE_BUCKET=ellipse-uploads` | must match the created bucket |
+| `MAX_UPLOAD_SIZE_MB=5` | upload size cap (also enforced by multer) |
 
 A partial configuration logs a startup warning and keeps using local disk rather
 than silently splitting files between backends.
 
-### 4. Error monitoring — Sentry
+### 4. Error monitoring — GlitchTip (Sentry-compatible)
 
 **Wired:** `server/instrument.ts` initialises `server/monitoring.ts` before
 Express loads; unhandled 5xx errors, rejected promises, and crashes are captured
 with request id, method, path, and user id. The frontend lazily loads
 `@sentry/react` only when a DSN exists, so anonymous visitors download no
-monitoring code. The production CSP already allows Sentry ingest.
+monitoring code. Events are scrubbed before sending (cookies, headers,
+request bodies, and credential-shaped keys/query params are stripped).
+Normal validation/4xx errors are not reported as crashes.
 
-1. Create an organisation at https://sentry.io/signup/.
-2. Create a **Node.js / Express** project for the API and a **React** project
-   for the browser. They can live in the same organisation.
+1. Create a GlitchTip account (hosted at glitchtip.com, or self-hosted).
+2. Create a **Node** project for the API and a **Browser/React** project for
+   the web app — separate projects, separate DSNs.
 3. Open each project → **Settings → Client Keys (DSN)** and copy the DSN.
 4. Add both DSNs, then rebuild the frontend so Vite bakes in the public one.
 
 | Variable | Notes |
 | --- | --- |
-| `SENTRY_DSN=https://...` | server only |
+| `SENTRY_DSN=https://...` | server GlitchTip project DSN |
 | `SENTRY_ENVIRONMENT=production` | defaults to `NODE_ENV` |
-| `SENTRY_TRACES_SAMPLE_RATE=0.1` | 0–1; start at 10% |
+| `SENTRY_TRACES_SAMPLE_RATE=0` | 0–1; keep 0 on free tiers |
 | `VITE_SENTRY_DSN=https://...` | public browser DSN |
 | `VITE_SENTRY_ENVIRONMENT=production` | defaults to the Vite mode |
-| `VITE_SENTRY_TRACES_SAMPLE_RATE=0.1` | 0–1 |
+| `VITE_SENTRY_TRACES_SAMPLE_RATE=0` | 0–1; keep 0 on free tiers |
 
-Sentry events never include request bodies, cookies, or passwords. Do not enable
-`sendDefaultPii`. `flushMonitoring()` drains queued events during graceful
-shutdown (2 s cap) so a deploy does not drop the final errors.
+`flushMonitoring()` drains queued events during graceful shutdown (2 s cap)
+so a deploy does not drop the final errors. The same variables work
+unchanged if you use Sentry instead of GlitchTip.
 
 ### 5. Bot protection — Cloudflare Turnstile
 
@@ -151,6 +165,7 @@ IP rate limits remain the first line of defence.
 | --- | --- |
 | `TURNSTILE_SECRET_KEY=...` | server verification |
 | `VITE_TURNSTILE_SITE_KEY=...` | public widget key |
+| `TURNSTILE_ALLOWED_HOSTNAMES=localhost` | comma-separated; the reported hostname must be in this list (add your production domain when live) |
 
 Set both or neither. If the secret is set without the site key, the server will
 demand a token that no widget can produce. For local testing, Cloudflare’s
@@ -223,9 +238,10 @@ If you want the shortest path to a real launch:
 
 1. **Resend** — verification, password reset, funding, and help emails. This is
    required before accepting signups because publishing is gated on verification.
-2. **Stripe** (or Razorpay for India) — money.
-3. **Cloudflare R2** — logos, covers, pitch decks.
-4. **Sentry** — errors before users report them.
+2. **Stripe** — hosted Checkout + signed webhooks (wired; needs the webhook
+   endpoint registered in the dashboard).
+3. **Supabase Storage** — logos, covers, pitch decks in a private bucket.
+4. **GlitchTip** — errors before users report them.
 5. **Cloudflare Turnstile** — stop signup and pledge abuse.
 6. **Upstash Redis** — shared rate limits once you run more than one instance.
 

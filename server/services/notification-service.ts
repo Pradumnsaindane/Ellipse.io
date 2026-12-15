@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { Resend } from 'resend'
 import { config } from '../config.ts'
 import { getAll, nowIso, run } from '../db.ts'
 import { log } from '../logger.ts'
@@ -79,34 +80,30 @@ async function deliver(row: OutboxRow): Promise<void> {
     return
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  // The outbox id doubles as the provider idempotency key: a retried flush
+  // after a network timeout replays the same send instead of emailing twice.
+  const { data, error } = await new Resend(apiKey).emails.send(
+    {
       from: config.email.from,
       to: [row.to_email],
       subject: row.subject,
       html: row.html,
       text: row.text_body ?? undefined,
-    }),
-  })
+    },
+    { idempotencyKey: row.id },
+  )
 
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 500)
-    throw new Error(`Resend responded ${response.status}: ${detail}`)
+  if (error) {
+    throw new Error(`Resend ${error.name}: ${error.message}`.slice(0, 500))
   }
 
-  const payload = (await response.json()) as { id?: string }
   run(
     `UPDATE notification_outbox
      SET status = 'sent', sent_at = ?, attempts = attempts + 1, provider_id = ?, last_error = NULL
      WHERE id = ?`,
-    [nowIso(), payload.id ?? null, row.id],
+    [nowIso(), data?.id ?? null, row.id],
   )
-  log('info', 'email_sent', { to: maskEmail(row.to_email), providerId: payload.id ?? null })
+  log('info', 'email_sent', { to: maskEmail(row.to_email), providerId: data?.id ?? null })
 }
 
 /**
@@ -136,7 +133,7 @@ export async function flushOutbox(limit = 20): Promise<number> {
          WHERE id = ?`,
         [message.slice(0, 500), row.id],
       )
-      log('warn', 'email_delivery_failed', { to: row.to_email, error: message })
+      log('warn', 'email_delivery_failed', { to: maskEmail(row.to_email), error: message })
     }
   }
   return sent

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
+import { config } from '../config.ts'
 import { HttpError } from '../lib.ts'
 
 /** MIME allowlist shared by the upload route and the client-side file pickers. */
@@ -10,7 +11,8 @@ export const ALLOWED_UPLOADS = new Map<string, string>([
   ['application/pdf', '.pdf'],
 ])
 
-export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+/** Configurable via MAX_UPLOAD_SIZE_MB (default 5 MB). */
+export const MAX_UPLOAD_BYTES = Math.floor(config.storage.maxUploadMb * 1024 * 1024)
 
 export function assertAllowedUpload(mimeType: string): void {
   if (!ALLOWED_UPLOADS.has(mimeType)) {

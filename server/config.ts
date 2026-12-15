@@ -59,19 +59,20 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: z.string().trim().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().trim().optional(),
 
+  // Sentry-compatible DSNs (GlitchTip or Sentry). Blank disables reporting.
   SENTRY_DSN: z.string().trim().optional(),
   SENTRY_ENVIRONMENT: z.string().trim().optional(),
-  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  // Performance tracing stays off by default to protect free-tier quotas.
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
 
-  S3_ENDPOINT: z.string().trim().optional(),
-  S3_REGION: z.string().trim().optional(),
-  S3_BUCKET: z.string().trim().optional(),
-  S3_ACCESS_KEY_ID: z.string().trim().optional(),
-  S3_SECRET_ACCESS_KEY: z.string().trim().optional(),
-  S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('true'),
-  CDN_BASE_URL: z.string().trim().optional(),
+  // Supabase Storage (private bucket). The secret key is server-only.
+  SUPABASE_URL: z.string().trim().optional(),
+  SUPABASE_SECRET_KEY: z.string().trim().optional(),
+  SUPABASE_STORAGE_BUCKET: z.string().trim().default('ellipse-uploads'),
+  MAX_UPLOAD_SIZE_MB: z.coerce.number().min(1).max(25).default(5),
 
   TURNSTILE_SECRET_KEY: z.string().trim().optional(),
+  TURNSTILE_ALLOWED_HOSTNAMES: z.string().trim().optional(),
   /** Present at build time for Vite; also mirrored at runtime for config checks. */
   VITE_TURNSTILE_SITE_KEY: z.string().trim().optional(),
 })
@@ -95,24 +96,6 @@ if (demoMode && isProduction) {
 if (isProduction && env.SEED_DEMO_DATA === 'true') {
   throw new Error(
     'SEED_DEMO_DATA=true is not allowed in production: it inserts known-password accounts into the live database. Create the first real account through /signup.',
-  )
-}
-
-if (isProduction && env.TURNSTILE_SECRET_KEY && !env.VITE_TURNSTILE_SITE_KEY) {
-  console.warn(
-    'TURNSTILE_SECRET_KEY is set but VITE_TURNSTILE_SITE_KEY is missing at runtime. Build the frontend with the site key, or every protected form will fail with CAPTCHA_REQUIRED.',
-  )
-}
-
-if (isProduction && env.VITE_TURNSTILE_SITE_KEY && !env.TURNSTILE_SECRET_KEY) {
-  console.warn(
-    'VITE_TURNSTILE_SITE_KEY is set but TURNSTILE_SECRET_KEY is missing. The widget renders but the server does not verify tokens.',
-  )
-}
-
-if (isProduction && !env.RESEND_API_KEY) {
-  console.warn(
-    'RESEND_API_KEY is not set. Verification and password-reset emails are only written to the outbox, so new accounts cannot verify their email or recover a password. Configure Resend before accepting users.',
   )
 }
 
@@ -176,22 +159,119 @@ if (isProduction && appUrl && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(new URL
 const seedDemoData =
   env.SEED_DEMO_DATA === undefined ? !isProduction || demoMode : env.SEED_DEMO_DATA === 'true'
 
-if (env.PAYMENTS_PROVIDER === 'stripe' && !env.STRIPE_SECRET_KEY) {
-  console.warn('PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY; falling back to manual pledges.')
+const stripeEnabled =
+  env.PAYMENTS_PROVIDER === 'stripe' && Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET)
+if (env.PAYMENTS_PROVIDER === 'stripe' && !stripeEnabled) {
+  if (isProduction) {
+    // Selecting Stripe is an explicit operational decision; booting anyway
+    // would silently record manual pledges while the UI implies real charges.
+    throw new Error(
+      'PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in production. Set both secrets, or use PAYMENTS_PROVIDER=manual.',
+    )
+  }
+  console.warn(
+    'PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET; falling back to manual pledges.',
+  )
 }
 
-const storageFields = [
-  env.S3_ENDPOINT,
-  env.S3_BUCKET,
-  env.S3_ACCESS_KEY_ID,
-  env.S3_SECRET_ACCESS_KEY,
-  env.CDN_BASE_URL,
-]
-const storageEnabled = storageFields.every(Boolean)
-if (!storageEnabled && storageFields.some(Boolean)) {
+const supabaseConfigured = Boolean(
+  env.SUPABASE_URL && env.SUPABASE_SECRET_KEY && env.SUPABASE_STORAGE_BUCKET,
+)
+if (isProduction) {
+  // Partial cloud-storage configuration must never silently downgrade to
+  // local disk in production: files would split across backends or land on
+  // ephemeral storage. Entirely unconfigured is a supported deployment
+  // (local disk on a persistent volume) and only warns.
+  if ((env.SUPABASE_URL || env.SUPABASE_SECRET_KEY) && !supabaseConfigured) {
+    throw new Error(
+      'SUPABASE_URL, SUPABASE_SECRET_KEY and SUPABASE_STORAGE_BUCKET must be set together in production (or leave them unset to use local disk).',
+    )
+  }
+  if (env.SUPABASE_URL) {
+    try {
+      new URL(env.SUPABASE_URL)
+    } catch {
+      throw new Error('SUPABASE_URL is not a valid URL')
+    }
+  }
+  if (!env.SUPABASE_URL && !env.SUPABASE_SECRET_KEY) {
+    console.warn(
+      'Supabase Storage is not configured: uploads will use local disk. Ensure UPLOAD_DIR is persistent storage in production.',
+    )
+  }
+} else if (!supabaseConfigured && (env.SUPABASE_URL || env.SUPABASE_SECRET_KEY)) {
   console.warn(
-    'Object storage is partially configured. Set S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and CDN_BASE_URL together; using local disk.',
+    'Supabase Storage is partially configured. Set SUPABASE_URL, SUPABASE_SECRET_KEY and SUPABASE_STORAGE_BUCKET together; using local disk.',
   )
+}
+
+const turnstileAllowedHostnames = (env.TURNSTILE_ALLOWED_HOSTNAMES ?? '')
+  .split(',')
+  .map((value) => value.trim().toLowerCase())
+  .filter(Boolean)
+
+if (isProduction) {
+  // Email verification and password reset are core auth flows: without a
+  // working sender, new accounts can never verify and nobody can recover a
+  // password. Refuse to boot instead of silently outbox-ing those emails.
+  if (!env.RESEND_API_KEY) {
+    throw new Error(
+      'RESEND_API_KEY is required in production: email verification and password-reset delivery depend on it.',
+    )
+  }
+  if (!env.EMAIL_FROM?.trim()) {
+    throw new Error(
+      'EMAIL_FROM is required in production: set it to a verified sender address (see docs/API-KEYS.md).',
+    )
+  }
+
+  // CAPTCHA is optional, but a half-configured Turnstile is worse than none:
+  // secret-only makes every protected form fail, site-key-only verifies
+  // nothing. When enabled, both halves and an explicit hostname allowlist
+  // are required.
+  const hasTurnstileSecret = Boolean(env.TURNSTILE_SECRET_KEY)
+  const hasTurnstileSiteKey = Boolean(env.VITE_TURNSTILE_SITE_KEY)
+  if (hasTurnstileSecret !== hasTurnstileSiteKey) {
+    throw new Error(
+      'TURNSTILE_SECRET_KEY and VITE_TURNSTILE_SITE_KEY must be set together in production (or leave both unset to disable CAPTCHA). Remember the site key is baked in at frontend build time.',
+    )
+  }
+  if (hasTurnstileSecret) {
+    if (turnstileAllowedHostnames.length === 0) {
+      throw new Error(
+        'TURNSTILE_ALLOWED_HOSTNAMES is required in production when Turnstile is enabled: list every hostname the widget runs on (for example your production domain).',
+      )
+    }
+    const malformed = turnstileAllowedHostnames.some(
+      (host) => !/^[a-z0-9.-]+$/.test(host) || host.startsWith('.') || host.endsWith('.'),
+    )
+    if (malformed) {
+      throw new Error(
+        'TURNSTILE_ALLOWED_HOSTNAMES contains an entry that is not a bare hostname (no scheme, port, wildcard, or path).',
+      )
+    }
+    if (
+      turnstileAllowedHostnames.some((host) =>
+        ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host),
+      )
+    ) {
+      console.warn(
+        'TURNSTILE_ALLOWED_HOSTNAMES includes a loopback hostname in production: tokens issued for localhost will be accepted. Remove loopback entries before accepting users.',
+      )
+    }
+  } else {
+    console.warn(
+      'Turnstile CAPTCHA is disabled in production (TURNSTILE_SECRET_KEY and VITE_TURNSTILE_SITE_KEY are not set).',
+    )
+  }
+
+  // Monitoring stays non-blocking by policy, but a production boot must say
+  // so plainly. The frontend DSN is separate and baked in at build time.
+  if (!env.SENTRY_DSN) {
+    console.warn(
+      'SENTRY_DSN is not set: backend error monitoring (GlitchTip/Sentry) is disabled. Frontend monitoring is configured separately at build time via VITE_SENTRY_DSN.',
+    )
+  }
 }
 
 export const config = Object.freeze({
@@ -217,7 +297,10 @@ export const config = Object.freeze({
     from: env.EMAIL_FROM,
   }),
   payments: Object.freeze({
-    provider: env.STRIPE_SECRET_KEY ? env.PAYMENTS_PROVIDER : 'manual',
+    // Stripe checkout only activates when the provider is selected AND both
+    // the secret key and webhook secret are present; otherwise manual pledges.
+    provider: stripeEnabled ? 'stripe' : 'manual',
+    stripeEnabled,
     stripeSecretKey: env.STRIPE_SECRET_KEY,
     stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
   }),
@@ -227,17 +310,15 @@ export const config = Object.freeze({
     tracesSampleRate: env.SENTRY_TRACES_SAMPLE_RATE,
   }),
   storage: Object.freeze({
-    enabled: storageEnabled,
-    endpoint: env.S3_ENDPOINT,
-    region: env.S3_REGION || 'auto',
-    bucket: env.S3_BUCKET,
-    accessKeyId: env.S3_ACCESS_KEY_ID,
-    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-    forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
-    cdnBaseUrl: (env.CDN_BASE_URL ?? '').replace(/\/+$/, ''),
+    enabled: supabaseConfigured,
+    supabaseUrl: (env.SUPABASE_URL ?? '').replace(/\/+$/, ''),
+    supabaseSecretKey: env.SUPABASE_SECRET_KEY,
+    bucket: env.SUPABASE_STORAGE_BUCKET,
+    maxUploadMb: env.MAX_UPLOAD_SIZE_MB,
   }),
   turnstile: Object.freeze({
     secretKey: env.TURNSTILE_SECRET_KEY || undefined,
+    allowedHostnames: Object.freeze(turnstileAllowedHostnames),
   }),
 })
 

@@ -202,6 +202,36 @@ const migrations: ReadonlyArray<{ id: string; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_auth_tokens_expiry ON auth_tokens(expires_at);
     `,
   },
+  {
+    id: '004_payments_and_uploads',
+    sql: `
+      -- Manual pledges stay the default; Stripe rows carry their provider
+      -- reference so a webhook can settle exactly one funding row once.
+      ALTER TABLE funding ADD COLUMN provider TEXT NOT NULL DEFAULT 'manual';
+      ALTER TABLE funding ADD COLUMN provider_ref TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_funding_provider_ref
+        ON funding(provider_ref) WHERE provider_ref IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_funding_status ON funding(status, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS payment_events (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        funding_id TEXT REFERENCES funding(id) ON DELETE SET NULL,
+        processed_at TEXT NOT NULL
+      );
+
+      -- Upload ownership: the row is written at upload time so deletion can
+      -- be authorised against the uploader, not guessed from the URL.
+      CREATE TABLE IF NOT EXISTS uploads (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        storage_key TEXT NOT NULL,
+        storage TEXT NOT NULL DEFAULT 'local',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id, created_at DESC);
+    `,
+  },
 ]
 
 export function initDb(): void {

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { hashPassword } from './auth.ts'
+import { config } from './config.ts'
 import { getOne, nowIso, run, transaction } from './db.ts'
+import { checkDestructiveAllowed } from './destructive-guard.ts'
 
 interface SeedUser {
   id: string
@@ -568,15 +570,38 @@ export async function seedDatabase(): Promise<void> {
   console.log(`Seeded ${users.length} users and ${startups.length} startups.`)
 }
 
-const currentFile = process.argv[1] ?? ''
-if (currentFile.endsWith('seed.ts')) {
+/**
+ * CLI entry invoked by `scripts/seed.mjs` (`npm run db:seed[:force]`). The
+ * wrapper performs the production destructive-operation guard before this
+ * module is imported (and the database opened); the check here is
+ * defense-in-depth for any other caller. Running this file directly is no
+ * longer a supported CLI — use the npm scripts.
+ */
+export async function runSeedCli(args: string[]): Promise<void> {
+  const force = args.includes('--force')
+  if (force) {
+    const verdict = checkDestructiveAllowed('seed-force')
+    if (!verdict.allowed) {
+      console.error(verdict.reason)
+      process.exit(1)
+    }
+  }
+
   const { initDb } = await import('./db.ts')
   initDb()
-  // Seeding is safe by default. Wiping a live database requires --force.
-  const force = process.argv.includes('--force')
-  const seeded = force ? (await seedDatabase(), true) : await seedIfEmpty()
-  if (!seeded) {
-    console.log('Database already has users; nothing was seeded. Use --force to wipe and reseed.')
+
+  if (force) {
+    await seedDatabase()
+  } else if (!config.seedDemoData) {
+    console.log(
+      'Skipping demo seeding (production): database initialized, no demo data written.',
+    )
+    return
+  } else {
+    const seeded = await seedIfEmpty()
+    if (!seeded) {
+      console.log('Database already has users; nothing was seeded. Use --force to wipe and reseed.')
+    }
   }
   console.log(nowIso())
 }

@@ -16,6 +16,15 @@ process.env.SEED_DEMO_DATA = 'false'
 process.env.DEMO_MODE = 'false'
 process.env.APP_ORIGIN = 'http://localhost:5173'
 process.env.LOG_LEVEL = 'error'
+// Config loads the real `.env`; blanking here (before any import) keeps the
+// suite on local disk / outbox-only / manual pledges and guarantees no test
+// can ever call the developer's live Supabase, Resend, or Stripe accounts.
+process.env.RESEND_API_KEY = ''
+process.env.SUPABASE_URL = ''
+process.env.SUPABASE_SECRET_KEY = ''
+process.env.STRIPE_SECRET_KEY = ''
+process.env.STRIPE_WEBHOOK_SECRET = ''
+process.env.TURNSTILE_SECRET_KEY = ''
 
 const { createApp } = await import('../app.ts')
 const { db } = await import('../db.ts')
@@ -426,9 +435,27 @@ test('uploads reject spoofed content and accept real images', async () => {
   const acceptedBody = (await accepted.json()) as Record<string, unknown>
   const url = field<string>(acceptedBody, 'file', 'url')
   assert.match(url, /^\/uploads\/[a-f0-9-]+\.png$/)
-  if (url.startsWith('/uploads/')) {
-    rmSync(join(config.uploadsDir, url.replace('/uploads/', '')), { force: true })
-  }
+  const filename = url.replace('/uploads/', '')
+
+  // Deletion is owner-only: another signed-in user gets 403, owner succeeds.
+  const forbidden = await fetch(`${base}/api/uploads/${filename}`, {
+    method: 'DELETE',
+    headers: { cookie: investorCookie },
+  })
+  assert.equal(forbidden.status, 403)
+
+  const deleted = await fetch(`${base}/api/uploads/${filename}`, {
+    method: 'DELETE',
+    headers: { cookie: founderCookie },
+  })
+  assert.equal(deleted.status, 200)
+
+  const gone = await fetch(`${base}/api/uploads/${filename}`, {
+    method: 'DELETE',
+    headers: { cookie: founderCookie },
+  })
+  assert.equal(gone.status, 404)
+  rmSync(join(config.uploadsDir, filename), { force: true })
 })
 
 test('mutations from an unknown browser origin are rejected', async () => {

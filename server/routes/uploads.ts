@@ -1,9 +1,15 @@
 import { Router } from 'express'
 import multer from 'multer'
 import { authUser, requireAuth } from '../auth.ts'
+import { getOne, nowIso, run } from '../db.ts'
 import { asyncHandler, HttpError } from '../lib.ts'
 import { auditContext, recordAudit } from '../services/audit-service.ts'
-import { storeUpload } from '../services/storage-service.ts'
+import {
+  createSignedAccessUrl,
+  deleteUpload,
+  parseObjectKey,
+  storeUpload,
+} from '../services/storage-service.ts'
 import {
   assertAllowedUpload,
   assertFileSignature,
@@ -12,7 +18,7 @@ import {
 } from '../services/upload-service.ts'
 
 /**
- * Files are buffered in memory (8 MB cap) so the signature can be checked
+ * Files are buffered in memory (MAX_UPLOAD_SIZE_MB cap) so the signature can be checked
  * before anything touches disk or object storage. Nothing invalid is ever
  * publicly reachable.
  */
@@ -80,6 +86,10 @@ uploadsRouter.post(
     consumeUploadBudget(authUser(req).id, file.size)
     const filename = uploadFilename(file.mimetype, file.originalname)
     const stored = await storeUpload(file.buffer, filename, file.mimetype)
+    run(
+      'INSERT INTO uploads (id, owner_id, storage_key, storage, created_at) VALUES (?, ?, ?, ?, ?)',
+      [filename, authUser(req).id, stored.url, stored.storage, nowIso()],
+    )
 
     recordAudit({
       actorId: authUser(req).id,
@@ -98,5 +108,68 @@ uploadsRouter.post(
         type: file.mimetype,
       },
     })
+  }),
+)
+
+/**
+ * Deletes an uploaded object. Only the uploader may delete it; ownership is
+ * the `uploads` row written at upload time. Files uploaded before that
+ * table existed are not deletable through the API.
+ */
+uploadsRouter.delete(
+  '/:filename',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = authUser(req)
+    const filename = Array.isArray(req.params.filename)
+      ? (req.params.filename[0] ?? '')
+      : req.params.filename
+    const row = getOne<{ owner_id: string; storage_key: string }>(
+      'SELECT owner_id, storage_key FROM uploads WHERE id = ?',
+      [filename],
+    )
+    if (!row) {
+      throw new HttpError(404, 'NOT_FOUND', 'Upload not found.')
+    }
+    if (row.owner_id !== user.id) {
+      throw new HttpError(403, 'FORBIDDEN', 'You do not own this upload.')
+    }
+    await deleteUpload(row.storage_key)
+    run('DELETE FROM uploads WHERE id = ?', [filename])
+    recordAudit({
+      actorId: user.id,
+      action: 'upload.deleted',
+      entityType: 'upload',
+      entityId: filename,
+      context: auditContext(req),
+    })
+    res.json({ ok: true })
+  }),
+)
+
+export const filesRouter = Router()
+
+/**
+ * Temporary access to private objects: validates the generated key shape,
+ * requires sign-in for PDFs (pitch decks), and redirects to a fresh
+ * five-minute signed URL. Signed URLs are minted per request and never
+ * stored. Images stay reachable by their unguessable UUID key because they
+ * are branding assets on public startup pages.
+ */
+filesRouter.get(
+  '/uploads/:year/:month/:file',
+  asyncHandler(async (req, res) => {
+    const param = (value: string | string[] | undefined): string =>
+      Array.isArray(value) ? (value[0] ?? '') : (value ?? '')
+    const key = `uploads/${param(req.params.year)}/${param(req.params.month)}/${param(req.params.file)}`
+    if (!parseObjectKey(key)) {
+      throw new HttpError(404, 'NOT_FOUND', 'File not found.')
+    }
+    if (key.endsWith('.pdf') && !req.user) {
+      throw new HttpError(401, 'UNAUTHORIZED', 'Please sign in to view this file.')
+    }
+    const signedUrl = await createSignedAccessUrl(key)
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.redirect(302, signedUrl)
   }),
 )

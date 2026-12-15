@@ -611,7 +611,7 @@ export function StartupForm({
                 value={form.coverUrl}
                 onChange={(url) => set('coverUrl', url)}
                 onUploadingChange={trackUpload}
-                hint="PNG, JPG, or WebP up to 8 MB. Wide images work best."
+                hint="PNG, JPG, or WebP up to 5 MB. Wide images work best."
               />
               <ImageUpload
                 label="Logo"

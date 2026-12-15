@@ -525,7 +525,7 @@ function notificationTarget(startupId: string): NotificationTarget | undefined {
   )
 }
 
-function notifyFunding(
+export function notifyFunding(
   startupId: string,
   investorId: string,
   amountCents: number,

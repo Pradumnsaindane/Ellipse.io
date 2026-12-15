@@ -180,9 +180,13 @@ export const api = {
   ) =>
     request<{
       pledge: { id: string; amount: number; createdAt: string }
-      funded: number
-      fundingGoal: number
-      progress: number
+      // Present only on the Stripe path: send the browser to hosted checkout.
+      // The pledge is credited by webhook, not by this response.
+      checkoutUrl?: string
+      provider?: 'manual' | 'stripe'
+      funded?: number
+      fundingGoal?: number
+      progress?: number
     }>(`/startups/${id}/fund`, {
       method: 'POST',
       headers: idempotencyHeader(idempotencyKey),

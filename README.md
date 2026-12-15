@@ -68,11 +68,20 @@ authentication.
 | `npm run dev:api` | API with file watching |
 | `npm run build` | Type-check frontend + server and build the production bundle |
 | `npm run start` | Run the API and serve the built `dist/` bundle |
-| `npm run db:seed` | Seed the database only if it is empty (safe) |
-| `npm run db:seed:force` | Wipe users, startups, funding, and help requests, then reseed |
-| `npm run db:reset` | Delete the local database file and reseed demo data |
+| `npm run db:seed` | Initialize the schema; seed demo data only when empty and demo seeding is enabled (never in production) |
+| `npm run db:seed:force` | Wipe users, startups, funding, and help requests, then reseed (**destructive** — see below) |
+| `npm run db:reset` | Delete the file at the configured `DATABASE_PATH` and recreate it (**destructive** — see below) |
 | `npm test` | Run the API integration suite against an isolated SQLite database |
 | `npm run lint` | Run Oxlint |
+
+> **Destructive commands:** `db:seed:force` and `db:reset` delete real data
+> (the latter removes the file at the configured `DATABASE_PATH`, including
+> `-wal`/`-shm` siblings). In production (`NODE_ENV=production`) both refuse
+> to run — before opening the database — unless you set the matching
+> per-operation override: `ELLIPSE_DESTRUCTIVE_OVERRIDE=seed-force` for
+> `db:seed:force`, `ELLIPSE_DESTRUCTIVE_OVERRIDE=db-reset` for `db:reset`.
+> `--force` alone never bypasses this. Plain `db:seed` is non-destructive
+> and never writes demo accounts in production.
 
 ### Configuration
 
@@ -92,17 +101,18 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `DEMO_MODE` | `false` | Local-only auto sign-in as the demo founder; refused in production |
 | `DEMO_USER_EMAIL` | `maya@ellipse.dev` | Account used by demo mode |
 | `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
-| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `CDN_BASE_URL` | — | Switches uploads from local disk to R2/S3 |
-| `SENTRY_DSN` / `VITE_SENTRY_DSN` | — | Server and browser error reporting |
+| `SUPABASE_URL` / `SUPABASE_SECRET_KEY` / `SUPABASE_STORAGE_BUCKET` | — | Switches uploads from local disk to Supabase Storage (private bucket) |
+| `PAYMENTS_PROVIDER` | `manual` | `stripe` enables hosted Checkout, settled by signed webhooks |
+| `SENTRY_DSN` / `VITE_SENTRY_DSN` | — | Server and browser error reporting (GlitchTip or Sentry) |
 | `TURNSTILE_SECRET_KEY` / `VITE_TURNSTILE_SITE_KEY` | — | CAPTCHA on auth, funding, and help forms |
 
 `APP_ORIGIN` is required when `NODE_ENV=production`, so a deployed instance cannot silently accept cross-site mutations.
 
 ### Third-party keys
 
-None are required to run the product. Email, R2 storage, Sentry, and Turnstile are
-already wired and stay disabled until their variables are present. Payments
-remain manual pledges. Setup steps, exact variables, and test keys are in
+None are required to run the product. Email, Supabase storage, Stripe Checkout,
+GlitchTip/Sentry monitoring, and Turnstile are already wired and stay disabled
+until their variables are present; payments fall back to manual pledges. Setup steps, exact variables, and test keys are in
 **[docs/API-KEYS.md](docs/API-KEYS.md)**. Nothing in `.env` is exposed to the
 browser except `VITE_*` values.
 
@@ -175,7 +185,7 @@ src/
   assets/         Landing imagery, people photos, logo
 server/
   index.ts        Bootstrap: migrations, seed, listen, janitors, graceful shutdown
-  instrument.ts   Sentry bootstrap, imported before every other module
+  instrument.ts   Monitoring bootstrap (Sentry-compatible), imported first
   monitoring.ts   Error capture + shutdown flush (no-op without a DSN)
   app.ts          Express composition: security, limits, routes, static, errors
   config.ts       Environment parsing + validation (Zod), origin allowlist
@@ -184,7 +194,7 @@ server/
   db.ts           Versioned migrations, prepared helpers, WAL transactions
   auth.ts         Sessions, scrypt hashing, auth middleware, session purge
   routes/         Thin controllers: auth, startups, dashboard, uploads
-  services/       Domain logic, idempotency, audit, email outbox, R2, Turnstile
+  services/       Domain logic, idempotency, audit, email outbox, storage, payments, Turnstile
   serialize.ts    DTOs: cents → amounts, owner joins, progress
   tests/          HTTP + integration unit suite (node:test)
   seed.ts         Deterministic demo data
@@ -253,9 +263,9 @@ Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the sa
 - Global API rate limit plus a stricter auth limiter; reads of `/auth/me` are exempt
 - Ownership checks on update, delete, and draft access
 - Upload MIME allowlist, magic-byte content checks, an 8 MB limit, a per-account request cap, and a 100 MB/hour byte budget; PDFs are served as attachments
-- R2/S3 uploads only after validation, with date-prefixed immutable keys and a local fallback for development
+- Supabase Storage uploads (private bucket) only after validation, date-prefixed keys, short-lived signed URLs, owner-only deletion, local-disk fallback for development
 - Turnstile CAPTCHA on registration, login, funding, and help; verification fails closed during a provider outage
-- Sentry captures unexpected 5xx errors with a request id but never request bodies, cookies, or passwords
+- GlitchTip/Sentry (Sentry-compatible) captures unexpected 5xx errors with a request id, scrubbing request bodies, cookies, and credentials
 - Idempotency keys for funding and help; audit trail for security-relevant actions
 - No secrets are stored in the frontend bundle
 
@@ -269,8 +279,8 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 2. **PostgreSQL** — replace `node:sqlite` with Postgres (pgBouncer in transaction mode). The existing schema and indexes translate directly; add read replicas for explore/profile traffic and route writes to the primary.
 3. **Keyset pagination + search** — switch `/api/startups` from `LIMIT/OFFSET` to cursor pagination and add a dedicated search service (Typesense, Meilisearch, or OpenSearch) for full-text and faceted discovery.
 4. **Caching** — Redis for session lookups, category counts, homepage strips, and short-lived explore feeds. Add HTTP cache headers / a CDN for public profiles and marketing pages.
-5. **Media** — R2/S3 uploads and CDN URLs are already wired. Add signed URLs for private pitch decks, image transformations at the edge, and a lifecycle rule for orphaned uploads.
-6. **Funding write path** — idempotency keys, a single transaction, and an audit row are already in place for pledges. Add a payment provider + webhook, a queue for settlement, and a double-entry ledger before moving real money (see [docs/API-KEYS.md](docs/API-KEYS.md)).
+5. **Media** — Supabase Storage with signed URLs for private files is wired. Next: image transformations at the edge and a lifecycle rule for orphaned uploads.
+6. **Funding write path** — idempotency keys, a single transaction, audit rows, Stripe Checkout, and signed, idempotent webhooks are in place. Before moving real money at scale: a settlement queue and double-entry ledger (see [docs/API-KEYS.md](docs/API-KEYS.md)).
 7. **Read models** — materialize “trending” and category feeds; compute totals from the ledger into a `startup_stats` table or cache rather than scanning `funding` on every request.
 8. **Observability** — structured JSON logs, request ids, readiness checks, and audit events already ship. Add OpenTelemetry traces, RED/USE metrics, error tracking, and alerting on auth failures, funding spikes, and p95 latency.
 9. **Operations** — infrastructure as code, blue/green deploys, automated backups and point-in-time recovery, multi-AZ Postgres, CDN edge caching, and a documented DR runbook.
