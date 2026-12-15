@@ -31,6 +31,41 @@ const upload = multer({
 
 export const uploadsRouter = Router()
 
+/**
+ * The per-account request limiter caps count; this caps bytes as well so one
+ * account cannot fill the volume with repeated 8 MB uploads. Single-process
+ * memory is sufficient while SQLite keeps the deployment to one writer.
+ */
+const UPLOAD_BUDGET_BYTES = 100 * 1024 * 1024
+const UPLOAD_BUDGET_WINDOW_MS = 60 * 60 * 1000
+const uploadBudgets = new Map<string, { resetAt: number; used: number }>()
+
+function consumeUploadBudget(userId: string, bytes: number): void {
+  const now = Date.now()
+  const current = uploadBudgets.get(userId)
+  const entry =
+    !current || current.resetAt <= now
+      ? { resetAt: now + UPLOAD_BUDGET_WINDOW_MS, used: 0 }
+      : current
+
+  if (entry.used + bytes > UPLOAD_BUDGET_BYTES) {
+    throw new HttpError(
+      429,
+      'UPLOAD_QUOTA_EXCEEDED',
+      'Upload quota reached. Try again in an hour or remove unused media.',
+    )
+  }
+
+  entry.used += bytes
+  uploadBudgets.set(userId, entry)
+
+  if (uploadBudgets.size > 10_000) {
+    for (const [key, value] of uploadBudgets) {
+      if (value.resetAt <= now) uploadBudgets.delete(key)
+    }
+  }
+}
+
 uploadsRouter.post(
   '/',
   requireAuth,
@@ -42,6 +77,7 @@ uploadsRouter.post(
     }
 
     assertFileSignature(file.buffer, file.mimetype)
+    consumeUploadBudget(authUser(req).id, file.size)
     const filename = uploadFilename(file.mimetype, file.originalname)
     const stored = await storeUpload(file.buffer, filename, file.mimetype)
 

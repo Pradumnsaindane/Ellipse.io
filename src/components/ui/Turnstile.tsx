@@ -17,6 +17,7 @@ interface TurnstileOptions {
 interface TurnstileApi {
   render: (container: HTMLElement, options: TurnstileOptions) => string | undefined
   remove: (widgetId: string) => void
+  reset: (widgetId: string) => void
 }
 
 declare global {
@@ -34,6 +35,7 @@ export function TurnstileWidget({ onToken }: { onToken: (token: string | null) =
   const widgetRef = useRef<string | null>(null)
   const callbackRef = useRef(onToken)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     callbackRef.current = onToken
@@ -51,7 +53,17 @@ export function TurnstileWidget({ onToken }: { onToken: (token: string | null) =
           theme: 'light',
           size: 'flexible',
           callback: (token) => callbackRef.current(token),
-          'expired-callback': () => callbackRef.current(null),
+          'expired-callback': () => {
+            callbackRef.current(null)
+            // Without a reset the expired widget never issues another token.
+            if (widgetRef.current && window.turnstile) {
+              try {
+                window.turnstile.reset(widgetRef.current)
+              } catch {
+                // The widget may already be gone.
+              }
+            }
+          },
           'error-callback': () => {
             setFailed(true)
             callbackRef.current(null)
@@ -62,16 +74,21 @@ export function TurnstileWidget({ onToken }: { onToken: (token: string | null) =
     const existing = document.querySelector<HTMLScriptElement>('script[data-ellipse-turnstile]')
     if (window.turnstile) {
       render()
-    } else if (existing) {
+    } else if (existing && existing.dataset.ellipseFailed !== 'true') {
       existing.addEventListener('load', render)
     } else {
+      // A script that failed once stays failed; remove it and try a fresh one.
+      existing?.remove()
       const script = document.createElement('script')
       script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
       script.async = true
       script.defer = true
       script.dataset.ellipseTurnstile = 'true'
       script.addEventListener('load', render)
-      script.addEventListener('error', () => setFailed(true))
+      script.addEventListener('error', () => {
+        script.dataset.ellipseFailed = 'true'
+        if (!cancelled) setFailed(true)
+      })
       document.head.appendChild(script)
     }
 
@@ -87,7 +104,7 @@ export function TurnstileWidget({ onToken }: { onToken: (token: string | null) =
       widgetRef.current = null
       existing?.removeEventListener('load', render)
     }
-  }, [])
+  }, [attempt])
 
   if (!SITE_KEY) return null
 
@@ -95,9 +112,19 @@ export function TurnstileWidget({ onToken }: { onToken: (token: string | null) =
     <div className="space-y-1.5">
       <div ref={containerRef} className="min-h-[65px]" />
       {failed ? (
-        <p className="text-[11px] text-red-600" role="alert">
-          Verification could not load. Refresh the page and try again.
-        </p>
+        <div className="flex items-center gap-2" role="alert">
+          <p className="text-[11px] text-red-600">Verification could not load.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setFailed(false)
+              setAttempt((value) => value + 1)
+            }}
+            className="text-[11px] font-semibold text-ink underline"
+          >
+            Try again
+          </button>
+        </div>
       ) : null}
     </div>
   )

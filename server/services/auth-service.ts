@@ -31,7 +31,7 @@ export const registerSchema = z.object({
   email: emailSchema,
   password: z
     .string()
-    .min(8, 'Password must be at least 8 characters.')
+    .min(12, 'Use at least 12 characters for your password.')
     .max(128, 'Password is too long.'),
   turnstileToken,
 })
@@ -49,17 +49,18 @@ export interface AuthResult {
 }
 
 /** Create a founder account and its first session. */
-export function registerUser(data: z.infer<typeof registerSchema>): AuthResult {
+export async function registerUser(data: z.infer<typeof registerSchema>): Promise<AuthResult> {
   const existing = getOne<{ id: string }>('SELECT id FROM users WHERE email = ?', [data.email])
   if (existing) {
     throw new HttpError(409, 'EMAIL_TAKEN', 'An account with this email already exists.')
   }
 
   const id = `usr_${randomUUID()}`
+  const passwordHash = await hashPassword(data.password)
   run(
     `INSERT INTO users (id, name, email, password_hash, avatar_url, bio, role, created_at)
      VALUES (?, ?, ?, ?, NULL, NULL, 'founder', ?)`,
-    [id, data.name, data.email, hashPassword(data.password), nowIso()],
+    [id, data.name, data.email, passwordHash, nowIso()],
   )
 
   const session = createSession(id)
@@ -72,14 +73,14 @@ export function registerUser(data: z.infer<typeof registerSchema>): AuthResult {
 }
 
 /** Verify credentials and issue a new session. */
-export function authenticate(data: z.infer<typeof loginSchema>): AuthResult {
+export async function authenticate(data: z.infer<typeof loginSchema>): Promise<AuthResult> {
   const user = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [data.email])
   if (!user) {
     // Burn the same CPU as a real password check to avoid a timing oracle.
-    verifyPassword(data.password, DUMMY_PASSWORD_HASH)
+    await verifyPassword(data.password, DUMMY_PASSWORD_HASH)
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect email or password.')
   }
-  if (!verifyPassword(data.password, user.password_hash)) {
+  if (!(await verifyPassword(data.password, user.password_hash))) {
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Incorrect email or password.')
   }
 

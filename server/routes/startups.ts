@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { rateLimit } from 'express-rate-limit'
 import { authUser, requireAuth } from '../auth.ts'
 import { parseBody } from '../lib.ts'
 import { auditContext, recordAudit } from '../services/audit-service.ts'
@@ -21,6 +22,21 @@ import {
 import { verifyTurnstile } from '../services/turnstile-service.ts'
 
 export const startupsRouter = Router()
+
+/** Money-like writes are capped per account so one user cannot spam founders. */
+const writeLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?.id ?? 'anonymous',
+  message: {
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Too many funding or help submissions. Try again in an hour.',
+    },
+  },
+})
 
 function param(value: string | string[]): string {
   return Array.isArray(value) ? (value[0] ?? '') : value
@@ -90,7 +106,7 @@ startupsRouter.delete('/:id', requireAuth, (req, res) => {
   res.json({ ok: true })
 })
 
-startupsRouter.post('/:id/fund', requireAuth, async (req, res) => {
+startupsRouter.post('/:id/fund', requireAuth, writeLimiter, async (req, res) => {
   const user = authUser(req)
   const startupId = param(req.params.id)
   const data = parseBody(fundSchema, req.body)
@@ -126,7 +142,7 @@ startupsRouter.post('/:id/fund', requireAuth, async (req, res) => {
   res.status(result.status).json(result.body)
 })
 
-startupsRouter.post('/:id/help', requireAuth, async (req, res) => {
+startupsRouter.post('/:id/help', requireAuth, writeLimiter, async (req, res) => {
   const user = authUser(req)
   const startupId = param(req.params.id)
   const data = parseBody(helpSchema, req.body)

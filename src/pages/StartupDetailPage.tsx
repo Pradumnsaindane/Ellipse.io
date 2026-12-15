@@ -27,7 +27,7 @@ import { PageSpinner } from '@/components/ui/Skeleton'
 import { Progress } from '@/components/ui/Progress'
 import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
-import { api } from '@/lib/api'
+import { api, createIdempotencyKey } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { formatMoney, timeAgo, titleCase } from '@/lib/format'
 import type { StartupDetail } from '@/lib/types'
@@ -44,7 +44,7 @@ export default function StartupDetailPage() {
   const { slug = '' } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const [startup, setStartup] = useState<StartupDetail | null>(null)
   const [isOwner, setIsOwner] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -61,6 +61,8 @@ export default function StartupDetailPage() {
   const [fundCaptchaKey, setFundCaptchaKey] = useState(0)
   const [helpCaptchaToken, setHelpCaptchaToken] = useState<string | null>(null)
   const [helpCaptchaKey, setHelpCaptchaKey] = useState(0)
+  const [fundIdempotencyKey, setFundIdempotencyKey] = useState('')
+  const [helpIdempotencyKey, setHelpIdempotencyKey] = useState('')
 
   const resetFundCaptcha = () => {
     setFundCaptchaToken(null)
@@ -100,6 +102,10 @@ export default function StartupDetailPage() {
   }, [slug, user?.email])
 
   const requireUser = (): boolean => {
+    if (authLoading) {
+      toast.info('Checking your session. Try again in a moment.')
+      return false
+    }
     if (!user) {
       navigate(`/login?next=${encodeURIComponent(location.pathname)}`)
       return false
@@ -109,11 +115,15 @@ export default function StartupDetailPage() {
 
   const openFund = () => {
     if (!requireUser()) return
+    resetFundCaptcha()
+    setFundIdempotencyKey(createIdempotencyKey())
     setFundOpen(true)
   }
 
   const openHelp = () => {
     if (!requireUser()) return
+    resetHelpCaptcha()
+    setHelpIdempotencyKey(createIdempotencyKey())
     setContactEmail(user?.email ?? '')
     setHelpOpen(true)
   }
@@ -128,6 +138,7 @@ export default function StartupDetailPage() {
         Number(amount),
         fundMessage,
         fundCaptchaToken ?? undefined,
+        fundIdempotencyKey,
       )
       setStartup((current) =>
         current
@@ -172,12 +183,16 @@ export default function StartupDetailPage() {
     if (!startup) return
     setSubmitting(true)
     try {
-      await api.requestHelp(startup.id, {
-        kind: helpKind,
-        message: helpMessage,
-        contactEmail,
-        turnstileToken: helpCaptchaToken ?? undefined,
-      })
+      await api.requestHelp(
+        startup.id,
+        {
+          kind: helpKind,
+          message: helpMessage,
+          contactEmail,
+          turnstileToken: helpCaptchaToken ?? undefined,
+        },
+        helpIdempotencyKey,
+      )
       setHelpOpen(false)
       setHelpMessage('')
       resetHelpCaptcha()
@@ -509,7 +524,10 @@ export default function StartupDetailPage() {
 
       <Modal
         open={fundOpen}
-        onClose={() => setFundOpen(false)}
+        onClose={() => {
+          setFundOpen(false)
+          resetFundCaptcha()
+        }}
         title={`Fund ${startup.name}`}
         description="Record a commitment to this team. The founder will see your message."
         footer={null}
@@ -566,7 +584,10 @@ export default function StartupDetailPage() {
 
       <Modal
         open={helpOpen}
-        onClose={() => setHelpOpen(false)}
+        onClose={() => {
+          setHelpOpen(false)
+          resetHelpCaptcha()
+        }}
         title={`Offer help to ${startup.name}`}
         description="Tell the founder how you can help. They will receive your note and contact email."
       >

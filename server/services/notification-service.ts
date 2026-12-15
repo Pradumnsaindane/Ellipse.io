@@ -53,13 +53,22 @@ export function queueEmail(message: EmailMessage): void {
   }
 }
 
+/** Logs must not contain full recipient addresses or message bodies. */
+function maskEmail(value: string): string {
+  const at = value.indexOf('@')
+  if (at <= 0) return '***'
+  return `${value.slice(0, 1)}***${value.slice(at)}`
+}
+
 async function deliver(row: OutboxRow): Promise<void> {
   const apiKey = config.email.resendApiKey
   if (!apiKey) {
     log('info', 'email_dev_preview', {
-      to: row.to_email,
+      to: maskEmail(row.to_email),
       subject: row.subject,
-      preview: row.text_body?.slice(0, 180) ?? '',
+      ...(config.env === 'development'
+        ? { preview: row.text_body?.slice(0, 180) ?? '' }
+        : {}),
     })
     run(
       `UPDATE notification_outbox SET status = 'skipped', sent_at = ?, last_error = ? WHERE id = ?`,
@@ -95,7 +104,7 @@ async function deliver(row: OutboxRow): Promise<void> {
      WHERE id = ?`,
     [nowIso(), payload.id ?? null, row.id],
   )
-  log('info', 'email_sent', { to: row.to_email, providerId: payload.id ?? null })
+  log('info', 'email_sent', { to: maskEmail(row.to_email), providerId: payload.id ?? null })
 }
 
 /**

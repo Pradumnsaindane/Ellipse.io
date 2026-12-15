@@ -97,7 +97,7 @@ after(async () => {
   }
 })
 
-test('health endpoints report database and schema readiness', async () => {
+test('health endpoints report database and writable readiness', async () => {
   const live = await call('/health/live')
   assert.equal(live.status, 200)
   assert.equal(field(live.body, 'ok'), true)
@@ -105,7 +105,7 @@ test('health endpoints report database and schema readiness', async () => {
   const ready = await call('/health/ready')
   assert.equal(ready.status, 200)
   assert.equal(field(ready.body, 'database'), true)
-  assert.equal(field(ready.body, 'schema'), '002_operations')
+  assert.equal(field(ready.body, 'writable'), true)
 })
 
 test('protected routes reject anonymous requests with a request id', async () => {

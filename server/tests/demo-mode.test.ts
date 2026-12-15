@@ -22,7 +22,7 @@ const { db } = await import('../db.ts')
 const { seedIfEmpty } = await import('../seed.ts')
 
 const app = createApp()
-seedIfEmpty()
+await seedIfEmpty()
 const server = app.listen(0, '127.0.0.1')
 await new Promise<void>((resolve, reject) => {
   server.once('listening', resolve)

@@ -13,8 +13,21 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': 'http://localhost:8787',
-      '/uploads': 'http://localhost:8787',
+      '/api': 'http://127.0.0.1:8787',
+      '/uploads': 'http://127.0.0.1:8787',
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return
+          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) {
+            return 'vendor-react'
+          }
+          if (/node_modules\/motion[^/]*\//.test(id)) return 'vendor-motion'
+        },
+      },
     },
   },
 })

@@ -1,19 +1,39 @@
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+
+// Session ids, password hashes, WAL files, and uploads must not be readable by
+// other users on a shared host.
+if (process.platform !== 'win32') {
+  process.umask(0o077)
+}
+
+/** Absolute project root, independent of the shell's current directory. */
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const envFile = resolve(projectRoot, '.env')
 
 /**
  * Load a local `.env` when present. Node's loader never overrides variables
  * that were already provided by the process manager or the shell. A malformed
  * file throws instead of being silently ignored.
  */
-if (existsSync('.env')) {
-  process.loadEnvFile('.env')
+if (existsSync(envFile)) {
+  process.loadEnvFile(envFile)
+}
+
+const nodeMajor = Number(process.versions.node.split('.')[0])
+if (!Number.isFinite(nodeMajor) || nodeMajor < 24) {
+  throw new Error(
+    `Ellipse requires Node.js 24 or newer (node:sqlite + native TypeScript). This process is Node ${process.versions.node}.`,
+  )
 }
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65_535).default(8787),
+  /** Loopback by default in development; containers override with 0.0.0.0. */
+  HOST: z.string().trim().optional(),
 
   /** Public origin used by the SPA and by links inside transactional email. */
   APP_ORIGIN: z.string().trim().optional(),
@@ -22,7 +42,8 @@ const envSchema = z.object({
 
   DATABASE_PATH: z.string().trim().optional(),
   UPLOAD_DIR: z.string().trim().optional(),
-  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(1),
+  // 0 is safe by default; set 1 only behind exactly one trusted reverse proxy.
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
   SESSION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   SEED_DEMO_DATA: z.enum(['true', 'false']).optional(),
   /** Auto-sign every visitor in as the demo founder; off by default in production. */
@@ -51,6 +72,8 @@ const envSchema = z.object({
   CDN_BASE_URL: z.string().trim().optional(),
 
   TURNSTILE_SECRET_KEY: z.string().trim().optional(),
+  /** Present at build time for Vite; also mirrored at runtime for config checks. */
+  VITE_TURNSTILE_SITE_KEY: z.string().trim().optional(),
 })
 
 const parsed = envSchema.safeParse(process.env)
@@ -61,12 +84,29 @@ if (!parsed.success) {
 
 const env = parsed.data
 const isProduction = env.NODE_ENV === 'production'
-const demoMode =
-  env.DEMO_MODE === undefined ? env.NODE_ENV === 'development' : env.DEMO_MODE === 'true'
+const demoMode = env.DEMO_MODE === 'true'
 
 if (demoMode && isProduction) {
+  throw new Error(
+    'DEMO_MODE=true is not allowed in production: every visitor would share one account and could change real data. Set DEMO_MODE=false and use per-user sign-in.',
+  )
+}
+
+if (isProduction && env.SEED_DEMO_DATA === 'true') {
+  throw new Error(
+    'SEED_DEMO_DATA=true is not allowed in production: it inserts known-password accounts into the live database. Create the first real account through /signup.',
+  )
+}
+
+if (isProduction && env.TURNSTILE_SECRET_KEY && !env.VITE_TURNSTILE_SITE_KEY) {
   console.warn(
-    'DEMO_MODE=true in production: every visitor is signed in automatically and can change demo data. Disable it before accepting real users.',
+    'TURNSTILE_SECRET_KEY is set but VITE_TURNSTILE_SITE_KEY is missing at runtime. Build the frontend with the site key, or every protected form will fail with CAPTCHA_REQUIRED.',
+  )
+}
+
+if (isProduction && env.VITE_TURNSTILE_SITE_KEY && !env.TURNSTILE_SECRET_KEY) {
+  console.warn(
+    'VITE_TURNSTILE_SITE_KEY is set but TURNSTILE_SECRET_KEY is missing. The widget renders but the server does not verify tokens.',
   )
 }
 
@@ -113,6 +153,20 @@ if (!isProduction) {
 
 const appUrl = configuredOrigins[0] ? normalizeOrigin(configuredOrigins[0]) : 'http://localhost:5173'
 
+if (isProduction && appUrl && !appUrl.startsWith('https://')) {
+  console.warn(
+    'APP_ORIGIN is not HTTPS in production. Secure session cookies will be rejected by browsers; terminate TLS before accepting sign-ins.',
+  )
+}
+
+if (isProduction && appUrl && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(new URL(appUrl).hostname)) {
+  console.warn(
+    'APP_ORIGIN points at localhost in production. Sign-in POSTs from the public domain will be rejected with 403 ORIGIN_NOT_ALLOWED.',
+  )
+}
+
+
+
 const seedDemoData =
   env.SEED_DEMO_DATA === undefined ? !isProduction || demoMode : env.SEED_DEMO_DATA === 'true'
 
@@ -139,12 +193,14 @@ export const config = Object.freeze({
   isProduction,
   isTest: env.NODE_ENV === 'test',
   port: env.PORT,
+  host: env.HOST ?? (isProduction ? '0.0.0.0' : '127.0.0.1'),
   appUrl: appUrl ?? 'http://localhost:5173',
   allowedOrigins: Object.freeze([...allowedOrigins]),
   trustProxy: env.TRUST_PROXY,
   sessionDays: env.SESSION_DAYS,
-  databasePath: resolve(process.cwd(), env.DATABASE_PATH ?? 'server/data/ellipse.db'),
-  uploadsDir: resolve(process.cwd(), env.UPLOAD_DIR ?? 'server/uploads'),
+  root: projectRoot,
+  databasePath: resolve(projectRoot, env.DATABASE_PATH ?? 'server/data/ellipse.db'),
+  uploadsDir: resolve(projectRoot, env.UPLOAD_DIR ?? 'server/uploads'),
   seedDemoData,
   demoMode,
   demoUserEmail: (env.DEMO_USER_EMAIL || 'maya@ellipse.dev').toLowerCase(),

@@ -9,15 +9,14 @@ import { PageSpinner } from '@/components/ui/Skeleton'
 import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useAuth } from '@/lib/auth-context'
+import { safeNextPath } from '@/lib/redirect'
 
 export default function LoginPage() {
   usePageTitle('Log in')
   const { login, user, loading } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const requestedNext = params.get('next')
-  const next =
-    requestedNext && /^\/(?!\/|\\)/.test(requestedNext) ? requestedNext : '/dashboard'
+  const next = safeNextPath(params.get('next'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -107,6 +106,7 @@ export default function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="Your password"
+              maxLength={128}
               className="pl-10"
               required
             />

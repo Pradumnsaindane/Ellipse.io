@@ -47,6 +47,24 @@ function originOf(value: string): string | null {
   }
 }
 
+/** Development may fall back to 5174+ when 5173 is already in use. */
+function isDevLoopbackOrigin(origin: string): boolean {
+  if (config.isProduction) return false
+  try {
+    const url = new URL(origin)
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)
+    )
+  } catch {
+    return false
+  }
+}
+
+function isAllowedOrigin(origin: string): boolean {
+  return config.allowedOrigins.includes(origin) || isDevLoopbackOrigin(origin)
+}
+
 /**
  * Credentialed CORS for deployments where the SPA is served from a different
  * hostname than the API. Only declared origins receive the allow header, so
@@ -55,7 +73,7 @@ function originOf(value: string): string | null {
 export const corsPolicy: RequestHandler = (req, res, next) => {
   const origin = req.get('origin')
   const normalized = origin ? originOf(origin) : null
-  const allowed = normalized !== null && config.allowedOrigins.includes(normalized)
+  const allowed = normalized !== null && isAllowedOrigin(normalized)
 
   if (origin && normalized) {
     res.setHeader('Vary', 'Origin')
@@ -99,6 +117,14 @@ export const originGuard: RequestHandler = (req, _res, next) => {
     return
   }
 
+  // Modern browsers label the request's relationship to the target. A
+  // cross-site unsafe request is never legitimate here, even without Origin.
+  const fetchSite = req.get('sec-fetch-site')
+  if (fetchSite === 'cross-site') {
+    next(new HttpError(403, 'ORIGIN_NOT_ALLOWED', 'Cross-site requests are not allowed.'))
+    return
+  }
+
   const origin = req.get('origin')
   if (!origin) {
     next()
@@ -106,7 +132,7 @@ export const originGuard: RequestHandler = (req, _res, next) => {
   }
 
   try {
-    if (config.allowedOrigins.includes(new URL(origin).origin)) {
+    if (isAllowedOrigin(new URL(origin).origin)) {
       next()
       return
     }
@@ -114,6 +140,15 @@ export const originGuard: RequestHandler = (req, _res, next) => {
     // Fall through to the rejection below.
   }
 
+  // Log the mismatch: a wrong APP_ORIGIN looks exactly like a CSRF attempt and
+  // is the most common cause of "login does nothing" after a deployment.
+  log('warn', 'origin_rejected', {
+    requestId: req.requestId,
+    origin,
+    allowedOrigins: config.allowedOrigins,
+    method: req.method,
+    path: req.originalUrl.split('?')[0] ?? req.path,
+  })
   next(new HttpError(403, 'ORIGIN_NOT_ALLOWED', 'This origin is not allowed to perform that action.'))
 }
 
@@ -136,6 +171,13 @@ function sqliteHttpError(error: unknown): HttpError | null {
   }
   if (/database is locked|SQLITE_BUSY/i.test(error.message)) {
     return new HttpError(503, 'DATABASE_BUSY', 'The service is busy. Please retry in a moment.')
+  }
+  if (/SQLITE_READONLY|SQLITE_FULL|SQLITE_IOERR|disk I\/O error|database or disk is full/i.test(error.message)) {
+    return new HttpError(
+      503,
+      'STORAGE_UNAVAILABLE',
+      'The database cannot be written right now. Check disk space and volume permissions.',
+    )
   }
   return null
 }

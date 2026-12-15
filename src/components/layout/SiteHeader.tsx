@@ -75,11 +75,16 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
   }, [mobileOpen])
 
   const handleLogout = async () => {
-    await logout()
-    setUserOpen(false)
-    setMobileOpen(false)
-    toast.success('Signed out.')
-    navigate('/')
+    try {
+      await logout()
+      toast.success('Signed out.')
+    } catch {
+      toast.error('Could not sign out. Please try again.')
+    } finally {
+      setUserOpen(false)
+      setMobileOpen(false)
+      navigate('/')
+    }
   }
 
   return (

@@ -32,17 +32,46 @@ interface ApiErrorBody {
   }
 }
 
+/**
+ * AuthProvider registers this so an expired or revoked session resets the app
+ * immediately instead of leaving stale signed-in UI behind.
+ */
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
+const REQUEST_TIMEOUT_MS = 20_000
+const CREDENTIAL_PATHS = new Set(['/auth/login', '/auth/register'])
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json')
   }
 
-  const response = await fetch(`/api${path}`, {
-    credentials: 'include',
-    ...init,
-    headers,
-  })
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, {
+      credentials: 'include',
+      ...init,
+      headers,
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new ApiError(
+        0,
+        'REQUEST_TIMEOUT',
+        'The request timed out. Check your connection and try again.',
+      )
+    }
+    throw error
+  }
 
   const isJson = response.headers.get('content-type')?.includes('application/json')
   const payload = isJson ? ((await response.json()) as T | ApiErrorBody) : null
@@ -56,6 +85,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       body?.error?.details,
     )
     if (response.status >= 500) captureException(error)
+    if (response.status === 401 && !CREDENTIAL_PATHS.has(path)) {
+      unauthorizedHandler?.()
+    }
     throw error
   }
 
@@ -71,13 +103,15 @@ export interface ListStartupParams {
   limit?: number
 }
 
-/** Generated per money/message write so a network retry cannot duplicate it. */
-function idempotencyHeader(): Record<string, string> {
-  const key =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `key-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
-  return { 'Idempotency-Key': key }
+/** Generate once per form/modal so retrying the same action reuses the key. */
+export function createIdempotencyKey(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `key-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+function idempotencyHeader(key?: string): Record<string, string> {
+  return { 'Idempotency-Key': key ?? createIdempotencyKey() }
 }
 
 export const api = {
@@ -120,7 +154,13 @@ export const api = {
     }),
   deleteStartup: (id: string) =>
     request<{ ok: boolean }>(`/startups/${id}`, { method: 'DELETE' }),
-  fundStartup: (id: string, amount: number, message: string, turnstileToken?: string) =>
+  fundStartup: (
+    id: string,
+    amount: number,
+    message: string,
+    turnstileToken?: string,
+    idempotencyKey?: string,
+  ) =>
     request<{
       pledge: { id: string; amount: number; createdAt: string }
       funded: number
@@ -128,18 +168,19 @@ export const api = {
       progress: number
     }>(`/startups/${id}/fund`, {
       method: 'POST',
-      headers: idempotencyHeader(),
+      headers: idempotencyHeader(idempotencyKey),
       body: JSON.stringify({ amount, message, turnstileToken }),
     }),
   requestHelp: (
     id: string,
     input: { kind: string; message: string; contactEmail: string; turnstileToken?: string },
+    idempotencyKey?: string,
   ) =>
     request<{ request: { id: string; kind: string; status: string; createdAt: string } }>(
       `/startups/${id}/help`,
       {
         method: 'POST',
-        headers: idempotencyHeader(),
+        headers: idempotencyHeader(idempotencyKey),
         body: JSON.stringify(input),
       },
     ),

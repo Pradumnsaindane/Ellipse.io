@@ -1,10 +1,27 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import {
+  createHash,
+  randomBytes,
+  scrypt,
+  scryptSync,
+  timingSafeEqual,
+} from 'node:crypto'
+import { promisify } from 'node:util'
 import type { NextFunction, Request, Response } from 'express'
 import { config } from './config.ts'
 import { getOne, nowIso, run, type UserRow } from './db.ts'
 import { HttpError } from './lib.ts'
 
-export const SESSION_COOKIE = 'ellipse_session'
+/** Async hashing keeps login/registration from blocking the event loop. */
+const scryptAsync = promisify(scrypt) as (
+  password: string,
+  salt: string,
+  keylen: number,
+) => Promise<Buffer>
+
+// The __Host- prefix prevents a compromised sibling subdomain from setting or
+// shadowing the session cookie. It requires Secure, so development keeps the
+// plain name over http://localhost.
+export const SESSION_COOKIE = config.isProduction ? '__Host-ellipse_session' : 'ellipse_session'
 const SESSION_DAYS = config.sessionDays
 
 /**
@@ -33,16 +50,16 @@ interface SessionUserRow extends UserRow {
   expires_at: string
 }
 
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString('hex')
-  const hash = scryptSync(password, salt, 64).toString('hex')
-  return `${salt}:${hash}`
+  const hash = await scryptAsync(password, salt, 64)
+  return `${salt}:${hash.toString('hex')}`
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt, hash] = stored.split(':')
   if (!salt || !hash) return false
-  const candidate = scryptSync(password, salt, 64)
+  const candidate = await scryptAsync(password, salt, 64)
   const expected = Buffer.from(hash, 'hex')
   if (candidate.length !== expected.length) return false
   return timingSafeEqual(candidate, expected)
@@ -74,7 +91,12 @@ export function setSessionCookie(res: Response, token: string, expiresAt: Date):
 }
 
 export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE, { path: '/' })
+  // __Host- cookies must be cleared with Secure set or the browser ignores it.
+  res.clearCookie(SESSION_COOKIE, {
+    path: '/',
+    secure: config.isProduction,
+    sameSite: 'lax',
+  })
 }
 
 export function destroySession(token: string | undefined): void {
@@ -123,9 +145,10 @@ export function attachUser(req: Request, _res: Response, next: NextFunction): vo
   // seeded founder. Any real session still wins, so auth keeps working when
   // the flag is turned off.
   if (!req.user && config.demoMode) {
-    const demo =
-      getOne<UserRow>('SELECT * FROM users WHERE email = ?', [config.demoUserEmail]) ??
-      getOne<UserRow>('SELECT * FROM users ORDER BY created_at ASC LIMIT 1')
+    // Only the exact demo account is shared. Falling back to the first user
+    // would silently expose a real founder's account if demo mode were
+    // enabled by mistake.
+    const demo = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [config.demoUserEmail])
     if (demo) req.user = toAuthUser(demo)
   }
 

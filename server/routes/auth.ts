@@ -23,7 +23,7 @@ authRouter.post('/register', async (req, res) => {
   const data = parseBody(registerSchema, req.body)
   await verifyTurnstile(data.turnstileToken, req.ip)
   const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
-  const result = registerUser(data)
+  const result = await registerUser(data)
   if (previous) logoutUser(previous)
   setSessionCookie(res, result.token, result.expiresAt)
 
@@ -42,7 +42,7 @@ authRouter.post('/login', async (req, res) => {
   const data = parseBody(loginSchema, req.body)
   await verifyTurnstile(data.turnstileToken, req.ip)
   const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
-  const result = authenticate(data)
+  const result = await authenticate(data)
   if (previous) logoutUser(previous)
   setSessionCookie(res, result.token, result.expiresAt)
 

@@ -1,18 +1,47 @@
-import { mkdirSync } from 'node:fs'
+import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { config } from './config.ts'
 
-mkdirSync(dirname(config.databasePath), { recursive: true })
+/**
+ * Opens SQLite with an actionable failure message. A missing writable disk is
+ * the most common deployment failure: serverless filesystems are read-only or
+ * ephemeral, so the process must point DATABASE_PATH at a persistent volume.
+ */
+function openDatabase(): DatabaseSync {
+  try {
+    mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 })
+    const connection = new DatabaseSync(config.databasePath)
 
-export const db = new DatabaseSync(config.databasePath)
+    // Password hashes, session ids, and WAL files must not be world-readable.
+    try {
+      chmodSync(dirname(config.databasePath), 0o700)
+      chmodSync(config.databasePath, 0o600)
+    } catch {
+      // Windows and some mounted filesystems do not implement POSIX modes.
+    }
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  PRAGMA busy_timeout = 5000;
-  PRAGMA synchronous = NORMAL;
-`)
+    connection.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA trusted_schema = OFF;
+      PRAGMA journal_size_limit = 67108864;
+    `)
+
+    return connection
+  } catch (error) {
+    throw new Error(
+      `Cannot open the SQLite database at ${config.databasePath}. ` +
+        'Ensure DATABASE_PATH points at a persistent, writable disk. ' +
+        'Render/Fly/Railway need an attached volume; serverless filesystems are read-only or wiped between deploys.',
+      { cause: error },
+    )
+  }
+}
+
+export const db = openDatabase()
 
 /**
  * Migrations are additive and recorded so a database created before the

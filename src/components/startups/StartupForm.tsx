@@ -115,11 +115,13 @@ function ImageUpload({
   label,
   value,
   onChange,
+  onUploadingChange,
   hint,
 }: {
   label: string
   value: string
   onChange: (url: string) => void
+  onUploadingChange: (uploading: boolean) => void
   hint: string
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -128,6 +130,7 @@ function ImageUpload({
   const handleFile = async (file: File | undefined) => {
     if (!file) return
     setUploading(true)
+    onUploadingChange(true)
     try {
       const result = await api.upload(file)
       onChange(result.url)
@@ -136,6 +139,7 @@ function ImageUpload({
       toast.error(err instanceof Error ? err.message : 'Could not upload image.')
     } finally {
       setUploading(false)
+      onUploadingChange(false)
     }
   }
 
@@ -191,9 +195,11 @@ function ImageUpload({
 function FileUpload({
   value,
   onChange,
+  onUploadingChange,
 }: {
   value: string
   onChange: (url: string) => void
+  onUploadingChange: (uploading: boolean) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -201,6 +207,7 @@ function FileUpload({
   const handleFile = async (file: File | undefined) => {
     if (!file) return
     setUploading(true)
+    onUploadingChange(true)
     try {
       const result = await api.upload(file)
       onChange(result.url)
@@ -209,6 +216,7 @@ function FileUpload({
       toast.error(err instanceof Error ? err.message : 'Could not upload file.')
     } finally {
       setUploading(false)
+      onUploadingChange(false)
     }
   }
 
@@ -269,7 +277,13 @@ export function StartupForm({
 }) {
   const [form, setForm] = useState<FormState>(() => toFormState(initial))
   const [submitting, setSubmitting] = useState(false)
+  const [uploadingCount, setUploadingCount] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const submitLock = useRef(false)
+
+  const trackUpload = (active: boolean) => {
+    setUploadingCount((count) => Math.max(0, count + (active ? 1 : -1)))
+  }
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -298,13 +312,13 @@ export function StartupForm({
     status: statusOverride ?? form.status,
   })
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault()
-    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
-    const statusOverride =
-      submitter?.value === 'draft' || submitter?.value === 'published'
-        ? (submitter.value as 'draft' | 'published')
-        : undefined
+  const submit = async (statusOverride?: 'draft' | 'published') => {
+    if (submitLock.current) return
+    if (uploadingCount > 0) {
+      setError('Wait for your uploads to finish before saving.')
+      return
+    }
+    submitLock.current = true
     setSubmitting(true)
     setError(null)
     try {
@@ -333,8 +347,14 @@ export function StartupForm({
       setError(err instanceof Error ? err.message : 'Could not save your startup.')
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } finally {
+      submitLock.current = false
       setSubmitting(false)
     }
+  }
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    void submit()
   }
 
   const previewName = form.name.trim() || 'Your startup'
@@ -365,6 +385,7 @@ export function StartupForm({
                   value={form.name}
                   onChange={(event) => set('name', event.target.value)}
                   placeholder="e.g. Nimbus Labs"
+                  minLength={2}
                   maxLength={80}
                   required
                 />
@@ -381,6 +402,7 @@ export function StartupForm({
                   value={form.tagline}
                   onChange={(event) => set('tagline', event.target.value)}
                   placeholder="The AI control plane for cloud costs."
+                  minLength={10}
                   maxLength={140}
                   required
                 />
@@ -588,17 +610,23 @@ export function StartupForm({
                 label="Cover image"
                 value={form.coverUrl}
                 onChange={(url) => set('coverUrl', url)}
+                onUploadingChange={trackUpload}
                 hint="PNG, JPG, or WebP up to 8 MB. Wide images work best."
               />
               <ImageUpload
                 label="Logo"
                 value={form.logoUrl}
                 onChange={(url) => set('logoUrl', url)}
+                onUploadingChange={trackUpload}
                 hint="Square images work best."
               />
             </div>
             <div className="mt-5">
-              <FileUpload value={form.pitchDeckUrl} onChange={(url) => set('pitchDeckUrl', url)} />
+              <FileUpload
+                value={form.pitchDeckUrl}
+                onChange={(url) => set('pitchDeckUrl', url)}
+                onUploadingChange={trackUpload}
+              />
             </div>
           </Section>
 
@@ -662,14 +690,18 @@ export function StartupForm({
             </Link>
             <div className="flex items-center gap-2">
               <Button
-                type="submit"
-                name="status"
-                value="draft"
+                type="button"
                 variant="secondary"
+                onClick={() => void submit('draft')}
+                disabled={submitting || uploadingCount > 0}
               >
                 Save draft
               </Button>
-              <Button type="submit" name="status" value={form.status} loading={submitting}>
+              <Button
+                type="submit"
+                loading={submitting}
+                disabled={submitting || uploadingCount > 0}
+              >
                 {form.status === 'published'
                   ? mode === 'create'
                     ? 'Publish startup'

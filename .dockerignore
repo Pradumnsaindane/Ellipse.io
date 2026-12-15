@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-ssr
+server/data
+server/uploads
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+reference
+*.db
+*.db-shm
+*.db-wal
+*.log
+.DS_Store

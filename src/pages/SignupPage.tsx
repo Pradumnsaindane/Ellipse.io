@@ -9,15 +9,14 @@ import { PageSpinner } from '@/components/ui/Skeleton'
 import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useAuth } from '@/lib/auth-context'
+import { safeNextPath } from '@/lib/redirect'
 
 export default function SignupPage() {
   usePageTitle('Create an account')
   const { register, user, loading } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const requestedNext = params.get('next')
-  const next =
-    requestedNext && /^\/(?!\/|\\)/.test(requestedNext) ? requestedNext : '/dashboard'
+  const next = safeNextPath(params.get('next'))
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -111,7 +110,7 @@ export default function SignupPage() {
             />
           </div>
         </Field>
-        <Field label="Password" htmlFor="password" hint="At least 8 characters." required>
+        <Field label="Password" htmlFor="password" hint="At least 12 characters." required>
           <div className="relative">
             <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
             <Input
@@ -122,7 +121,8 @@ export default function SignupPage() {
               onChange={(event) => setPassword(event.target.value)}
               placeholder="Create a password"
               className="pl-10"
-              minLength={8}
+              minLength={12}
+              maxLength={128}
               required
             />
           </div>

@@ -20,7 +20,12 @@ function ScrollManager() {
 
   useEffect(() => {
     if (hash) {
-      const id = decodeURIComponent(hash.slice(1))
+      let id = hash.slice(1)
+      try {
+        id = decodeURIComponent(id)
+      } catch {
+        // A malformed fragment (for example `#%`) must not crash the app.
+      }
       const frame = window.requestAnimationFrame(() => {
         const element = document.getElementById(id)
         if (element) element.scrollIntoView({ behavior: 'smooth', block: 'start' })

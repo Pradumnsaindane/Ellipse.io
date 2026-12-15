@@ -42,15 +42,19 @@ The login page also includes a one-click demo-account button. New accounts can b
 
 ### Demo mode
 
-Development runs with `DEMO_MODE=true`: every visitor is automatically signed in
-as **Maya Chen**, so `/dashboard`, `/publish`, funding, and help requests work
-without a login. `/login` and `/signup` redirect to the dashboard, and the header
-shows a “Demo account” label instead of sign-out.
+`DEMO_MODE=false` by default: every visitor signs in with their own account.
+This is the production behavior and the recommended setting.
 
-Set `DEMO_MODE=false` to restore the normal login wall. Production defaults to
-`false`; enabling it there logs a startup warning because every visitor can
-change the demo data. With demo mode on and an empty database, demo data is
-seeded automatically.
+For local demos, set `DEMO_MODE=true`. Every visitor is then automatically
+signed in as **Maya Chen**, so `/dashboard`, `/publish`, funding, and help
+requests work without a login. `/login` and `/signup` redirect to the dashboard,
+and the header shows a “Demo account” label instead of sign-out. With demo mode
+on and an empty database, demo data is seeded automatically.
+
+`NODE_ENV=production` **refuses to start** when `DEMO_MODE=true` or
+`SEED_DEMO_DATA=true`. Both create shared or known-password accounts, so a real
+deployment must use per-user sign-in. Demo mode is a local-only convenience, not
+authentication.
 
 ### Scripts
 
@@ -61,8 +65,9 @@ seeded automatically.
 | `npm run dev:api` | API with file watching |
 | `npm run build` | Type-check frontend + server and build the production bundle |
 | `npm run start` | Run the API and serve the built `dist/` bundle |
-| `npm run db:seed` | Seed the database if it is empty |
-| `npm run db:reset` | Delete the local database and reseed demo data |
+| `npm run db:seed` | Seed the database only if it is empty (safe) |
+| `npm run db:seed:force` | Wipe users, startups, funding, and help requests, then reseed |
+| `npm run db:reset` | Delete the local database file and reseed demo data |
 | `npm test` | Run the API integration suite against an isolated SQLite database |
 | `npm run lint` | Run Oxlint |
 
@@ -74,12 +79,14 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | --- | --- | --- |
 | `NODE_ENV` | `development` | Enables Secure cookies, strict CSP, and production logging |
 | `PORT` | `8787` | API / single-origin app port |
+| `HOST` | `127.0.0.1` in dev, `0.0.0.0` in prod | Bind address; keeps dev off the LAN |
 | `APP_ORIGIN` | `http://localhost:5173` | Public origin used by CORS-style mutation checks and email links |
 | `APP_ORIGINS` | — | Extra comma-separated origins (www, previews) |
-| `DATABASE_PATH` | `server/data/ellipse.db` | SQLite file |
+| `DATABASE_PATH` | `server/data/ellipse.db` | SQLite file (absolute path on a persistent volume in production) |
 | `UPLOAD_DIR` | `server/uploads` | Local upload directory |
-| `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Never seed demo accounts into production |
-| `DEMO_MODE` | `true` in dev, `false` in prod | Auto-sign visitors in as the demo founder (no login wall) |
+| `TRUST_PROXY` | `0` | Hop count; set `1` behind exactly one trusted proxy |
+| `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Production refuses `true` |
+| `DEMO_MODE` | `false` | Local-only auto sign-in as the demo founder; refused in production |
 | `DEMO_USER_EMAIL` | `maya@ellipse.dev` | Account used by demo mode |
 | `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `CDN_BASE_URL` | — | Switches uploads from local disk to R2/S3 |
@@ -143,7 +150,7 @@ Also included: `/blog` with readable essay modals, a polite 404, accessible focu
 
 ## Architecture
 
-For a component-by-component mapping of the UI to endpoints, services, database writes, and state transitions, see **[docs/BACKEND-DESIGN.md](docs/BACKEND-DESIGN.md)**.
+For a component-by-component mapping of the UI to endpoints, services, database writes, and state transitions, see **[docs/BACKEND-DESIGN.md](docs/BACKEND-DESIGN.md)**. For production hosting, persistent-disk requirements, Docker, and login troubleshooting, see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 ```
 src/
@@ -194,7 +201,7 @@ Money is stored in integer cents. Funding inserts and the startup total update h
 
 | Method | Route | Notes |
 | --- | --- | --- |
-| `GET` | `/api/health` | Readiness probe (database + schema version) |
+| `GET` | `/api/health` | Readiness probe (database readable + writable) |
 | `GET` | `/api/health/live` | Liveness probe (process only) |
 | `POST` | `/api/auth/register` | Create account + session |
 | `POST` | `/api/auth/login` | Rate-limited sign-in |
@@ -254,16 +261,18 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 
 ```bash
 npm run build   # frontend + server type-check, production bundle
-npm test        # 17 integration/unit tests against a throwaway database
+npm test        # 22 integration/unit tests against a throwaway database
 npm run lint
 ```
 
-The suite covers health/readiness, registration and duplicate email, session
+The suite covers health/readiness (including writable storage), registration
+and duplicate email, every seeded user signing in with their own email, session
 cookies and rotation, demo-mode auto sign-in and dashboard access, draft privacy,
 publishing, funding transaction + idempotent replay + self-funding rejection,
 help requests, dashboard aggregation, search escaping, upload content spoofing,
 object-storage key generation, Turnstile’s missing-token rejection, origin
-rejection, logout revocation, audit writes, and the shared 404 envelope.
+rejection, logout revocation, audit writes, production demo/seeding refusal, and
+the shared 404 envelope.
 
 ## Notes
 

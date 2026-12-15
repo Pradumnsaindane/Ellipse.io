@@ -455,17 +455,17 @@ function daysAgo(days: number): string {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
 }
 
-export function seedIfEmpty(): boolean {
+export async function seedIfEmpty(): Promise<boolean> {
   const count = Number(
     getOne<{ total: number }>('SELECT COUNT(*) AS total FROM users')?.total ?? 0,
   )
   if (count > 0) return false
-  seedDatabase()
+  await seedDatabase()
   return true
 }
 
-export function seedDatabase(): void {
-  const passwordHash = hashPassword('Password123!')
+export async function seedDatabase(): Promise<void> {
+  const passwordHash = await hashPassword('Password123!')
 
   transaction(() => {
     run('DELETE FROM help_requests')
@@ -562,6 +562,11 @@ const currentFile = process.argv[1] ?? ''
 if (currentFile.endsWith('seed.ts')) {
   const { initDb } = await import('./db.ts')
   initDb()
-  seedDatabase()
+  // Seeding is safe by default. Wiping a live database requires --force.
+  const force = process.argv.includes('--force')
+  const seeded = force ? (await seedDatabase(), true) : await seedIfEmpty()
+  if (!seeded) {
+    console.log('Database already has users; nothing was seeded. Use --force to wipe and reseed.')
+  }
   console.log(nowIso())
 }

@@ -11,7 +11,14 @@ import { startOutboxWorker } from './services/notification-service.ts'
 
 const app = createApp()
 
-if (config.seedDemoData && seedIfEmpty()) {
+log('info', 'security_config', {
+  allowedOrigins: config.allowedOrigins,
+  trustProxy: config.trustProxy,
+  authMode: config.demoMode ? 'demo' : 'accounts',
+  databasePath: config.databasePath,
+})
+
+if (config.seedDemoData && (await seedIfEmpty())) {
   log('info', 'demo_data_seeded')
 }
 
@@ -20,9 +27,9 @@ if (purgedSessions > 0) {
   log('info', 'expired_sessions_purged', { count: purgedSessions })
 }
 
-const server = app.listen(config.port, () => {
+const server = app.listen(config.port, config.host, () => {
   log('info', 'server_started', {
-    url: `http://localhost:${config.port}`,
+    url: `http://${config.host}:${config.port}`,
     environment: config.env,
     version: config.version,
   })
