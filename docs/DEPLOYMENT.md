@@ -98,12 +98,17 @@ single Node process with a volume.
 
 1. **Create the service.** New Project → Deploy from GitHub →
    `Pradumnsaindane/Ellipse.io`, branch `main`. Railway detects the root
-   `Dockerfile`.
+   `Dockerfile`. The first build may fail; production deliberately refuses to
+   boot without `APP_ORIGIN` and a writable volume, so finish the next steps and
+   redeploy.
 2. **Add a volume.** Service → **Data** → **Add Volume**, mount path `/data`.
    One volume is required: the SQLite file and uploads live there. Railway allows
    one volume per service and disallows replicas with a volume, which matches the
    single-writer SQLite design.
-3. **Set service variables.**
+3. **Generate the domain.** Service → **Settings → Networking → Generate
+   Domain**. Copy the exact `https://` origin; it is the value for `APP_ORIGIN`.
+   Add a custom domain here too and use that origin instead.
+4. **Set service variables.**
 
    | Variable | Value |
    | --- | --- |
@@ -126,18 +131,15 @@ single Node process with a volume.
    declares them. `VITE_TURNSTILE_SITE_KEY`, `VITE_SENTRY_DSN`, and
    `VITE_SENTRY_ENVIRONMENT` are declared in the build stage, so changing one
    requires a redeploy (a rebuild), not just a restart.
-4. **Generate the domain.** Service → **Settings → Networking → Generate
-   Domain**. Copy the exact `https://` origin into `APP_ORIGIN`, then redeploy.
-   Add a custom domain here too and update `APP_ORIGIN` to it.
 5. **Healthcheck.** Set the deploy healthcheck path to `/api/health/ready` and
    the timeout to at least 120 seconds. The response must contain
    `"database": true` and `"writable": true`.
-6. **Deploy and create the first account.** The schema migrates automatically on
-   boot. With `SEED_DEMO_DATA=false`, open `/signup` and create the first real
-   account. There are no demo users in production.
+6. **Redeploy.** Confirm the deploy succeeds and the healthcheck is green. Then
+   open `/signup` and create the first real account. The schema migrates
+   automatically on boot. With `SEED_DEMO_DATA=false`, there are no demo users.
 7. **Verify email.** Sign up, open the Resend-delivered link, and confirm
-   `/api/auth/me` reports `"emailVerified": true`. Publishing and funding stay
-   blocked until this succeeds.
+   `/api/auth/me` reports `"emailVerified": true`. Publishing, funding, and help
+   stay blocked until this succeeds.
 
 ### Railway volume ownership
 
