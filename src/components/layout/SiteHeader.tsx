@@ -1,12 +1,14 @@
 import {
   ChevronDown,
   Compass,
+  Globe2,
   LayoutDashboard,
   LogOut,
   MailWarning,
   Menu,
   PlusCircle,
   Rss,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -21,15 +23,18 @@ import { cn } from '@/lib/cn'
 const navItems = [
   { label: 'Home', to: '/' },
   { label: 'Explore', to: '/explore' },
-  { label: 'Features', to: '/#features' },
+  { label: 'How it works', to: '/#how-it-works' },
+  { label: 'Product', to: '/#product' },
+  { label: 'Investors', to: '/#investors' },
   { label: 'Pricing', to: '/#pricing' },
-  { label: 'Reviews', to: '/#reviews' },
 ]
 
 const pageItems = [
   { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
   { label: 'Publish a startup', to: '/publish', icon: PlusCircle },
   { label: 'Explore startups', to: '/explore', icon: Compass },
+  { label: 'AI Copilot', to: '/copilot', icon: Sparkles },
+  { label: 'Custom domains', to: '/domains', icon: Globe2 },
   { label: 'Latest updates', to: '/blog', icon: Rss },
 ]
 
@@ -113,8 +118,8 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
           className={cn(
             'flex items-center justify-between gap-4',
             variant === 'landing'
-              ? 'h-[62px] rounded-full border border-line/80 bg-white/85 px-3 shadow-[0_10px_40px_-20px_rgba(9,9,11,0.25)] backdrop-blur-xl sm:px-4'
-              : 'container-page h-16',
+              ? 'h-[66px] rounded-[18px] border border-black/[0.06] bg-white/92 px-3 shadow-[0_12px_36px_-28px_rgba(9,9,11,0.38)] backdrop-blur-xl sm:px-4'
+              : 'container-page h-[68px]',
           )}
         >
           <Logo onClick={() => setMobileOpen(false)} />
@@ -193,6 +198,20 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
                       className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
                     >
                       <PlusCircle className="size-4" /> Publish a startup
+                    </Link>
+                    <Link
+                      to="/copilot"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
+                    >
+                      <Sparkles className="size-4" /> AI Copilot
+                    </Link>
+                    <Link
+                      to="/domains"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
+                    >
+                      <Globe2 className="size-4" /> Custom domains
                     </Link>
                     {demoMode ? (
                       <p className="mt-1 border-t border-line px-3 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
@@ -279,7 +298,13 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
         <div id="mobile-menu" className="container-page mt-2 lg:hidden">
           <div className="rounded-[24px] border border-line bg-white p-3 shadow-xl">
             <nav aria-label="Mobile primary" className="grid gap-1">
-              {[...navItems, { label: 'Latest updates', to: '/blog' }].map((item) => (
+              {[
+                ...navItems,
+                { label: 'AI Copilot', to: '/copilot' },
+                { label: 'Custom domains', to: '/domains' },
+                { label: 'FAQ', to: '/#faq' },
+                { label: 'Latest updates', to: '/blog' },
+              ].map((item) => (
                 <Link
                   key={item.label}
                   to={item.to}

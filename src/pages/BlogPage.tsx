@@ -68,10 +68,9 @@ export default function BlogPage() {
 
   const subscribe = (event: React.FormEvent) => {
     event.preventDefault()
-    toast.success('You’re on the list.', {
-      description: 'We’ll send one thoughtful update each month. No noise.',
+    toast.info('Newsletter signup is not connected yet.', {
+      description: 'No email address was saved or sent to a mailing provider.',
     })
-    setEmail('')
   }
 
   return (
@@ -136,8 +135,8 @@ export default function BlogPage() {
                 <Mail className="size-5" />
                 <h2 className="mt-4 text-xl font-semibold">One thoughtful email a month</h2>
                 <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                  Product notes, founder stories, and the occasional strong opinion. Unsubscribe
-                  anytime.
+                  Product notes, founder stories, and the occasional strong opinion. Mailing signup
+                  is awaiting a provider connection.
                 </p>
                 <form onSubmit={subscribe} className="mt-4 space-y-2">
                   <Input

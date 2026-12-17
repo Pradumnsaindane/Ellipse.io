@@ -13,10 +13,12 @@ import {
   Users,
 } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { SiteHeader } from '@/components/layout/SiteHeader'
+import { StartupCard } from '@/components/startups/StartupCard'
 import { categoryGradient } from '@/lib/categoryGradient'
 import { Avatar } from '@/components/ui/Avatar'
 import { Badge } from '@/components/ui/Badge'
@@ -30,7 +32,7 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { api, createIdempotencyKey } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { formatMoney, timeAgo, titleCase } from '@/lib/format'
-import type { StartupDetail } from '@/lib/types'
+import type { StartupDetail, StartupSummary } from '@/lib/types'
 
 const helpKinds = [
   { value: 'mentorship', label: 'Mentorship' },
@@ -46,6 +48,7 @@ export default function StartupDetailPage() {
   const location = useLocation()
   const { user, loading: authLoading } = useAuth()
   const [startup, setStartup] = useState<StartupDetail | null>(null)
+  const [related, setRelated] = useState<StartupSummary[]>([])
   const [isOwner, setIsOwner] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -100,6 +103,37 @@ export default function StartupDetailPage() {
       cancelled = true
     }
   }, [slug, user?.email])
+
+  const reduced = useReducedMotion()
+  const startupId = startup?.id
+  const startupCategory = startup?.category
+
+  useEffect(() => {
+    if (!startupId || !startupCategory) return
+    let cancelled = false
+    api
+      .listStartups({ category: startupCategory, sort: 'trending', limit: 4 })
+      .then(async (result) => {
+        if (cancelled) return
+        let items = result.items.filter((item) => item.id !== startupId).slice(0, 3)
+        if (items.length < 3) {
+          const fallback = await api.listStartups({ sort: 'trending', limit: 8 })
+          if (cancelled) return
+          const seen = new Set(items.map((item) => item.id))
+          items = [
+            ...items,
+            ...fallback.items.filter((item) => item.id !== startupId && !seen.has(item.id)),
+          ].slice(0, 3)
+        }
+        setRelated(items)
+      })
+      .catch(() => {
+        // Related discovery is additive; a failure here should not disturb the page.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [startupId, startupCategory])
 
   // Returning from Stripe hosted checkout. The URL alone proves nothing —
   // the funding total updates once Stripe's signed webhook settles — so the
@@ -301,7 +335,7 @@ export default function StartupDetailPage() {
   return (
     <div className="min-h-screen bg-white">
       <SiteHeader variant="app" />
-      <main className="container-page pb-20 pt-6 sm:pt-8">
+      <main className="container-page pb-32 pt-6 sm:pt-8 lg:pb-20">
         <div className="flex items-center justify-between gap-4">
           <Link
             to="/explore"
@@ -327,6 +361,14 @@ export default function StartupDetailPage() {
 
         <section className="relative mt-4 overflow-hidden rounded-[26px] bg-zinc-900">
           <div className={`absolute inset-0 bg-linear-to-br ${categoryGradient(startup.category)}`} />
+          {!startup.coverUrl ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-4 top-1/2 -translate-y-1/2 select-none font-display text-[240px] font-bold leading-none tracking-[-0.08em] text-white/[0.08]"
+            >
+              {startup.name.slice(0, 1)}
+            </span>
+          ) : null}
           {startup.coverUrl ? (
             <img
               src={startup.coverUrl}
@@ -335,7 +377,12 @@ export default function StartupDetailPage() {
             />
           ) : null}
           <div className="absolute inset-0 bg-linear-to-t from-black/85 via-black/35 to-black/10" />
-          <div className="relative flex min-h-[330px] flex-col justify-end p-6 sm:min-h-[380px] sm:p-9">
+          <motion.div
+            initial={reduced ? false : { opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+            className="relative flex min-h-[330px] flex-col justify-end p-6 sm:min-h-[380px] sm:p-9"
+          >
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="dark" className="bg-white/15 text-white backdrop-blur">
                 {startup.category}
@@ -383,7 +430,7 @@ export default function StartupDetailPage() {
                 ) : null}
               </div>
             </div>
-          </div>
+          </motion.div>
         </section>
 
         <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -553,7 +600,56 @@ export default function StartupDetailPage() {
             </div>
           </aside>
         </div>
+
+        {related.length ? (
+          <section className="mt-14 border-t border-line pt-10">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-subtle">
+                  Keep exploring
+                </p>
+                <h2 className="mt-2 text-[22px] font-semibold">
+                  {related.every((item) => item.category === startup.category)
+                    ? `More in ${startup.category}`
+                    : 'More from the ecosystem'}
+                </h2>
+              </div>
+              <Link
+                to="/explore"
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted transition-colors hover:text-ink"
+              >
+                View all startups <ArrowUpRight className="size-3.5" />
+              </Link>
+            </div>
+            <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {related.map((item, index) => (
+                <motion.div
+                  key={item.id}
+                  initial={reduced ? false : { opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, margin: '-40px' }}
+                  transition={{ duration: 0.45, delay: index * 0.05, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <StartupCard startup={item} />
+                </motion.div>
+              ))}
+            </div>
+          </section>
+        ) : null}
       </main>
+
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 shadow-[0_-12px_32px_-24px_rgba(9,9,11,0.35)] backdrop-blur lg:hidden">
+        <div className="mx-auto flex max-w-md gap-2">
+          <Button className="flex-1" onClick={openFund} disabled={isOwner}>
+            <DollarSign className="size-4" />
+            Fund
+          </Button>
+          <Button variant="secondary" className="flex-1" onClick={openHelp}>
+            <HeartHandshake className="size-4" />
+            Request help
+          </Button>
+        </div>
+      </div>
       <SiteFooter ticker={false} />
 
       <Modal
@@ -563,7 +659,7 @@ export default function StartupDetailPage() {
           resetFundCaptcha()
         }}
         title={`Fund ${startup.name}`}
-        description="Record a commitment to this team. The founder will see your message."
+        description="Back this team with a commitment. The founder will see your note."
         footer={null}
       >
         <form onSubmit={handleFund} className="space-y-4">
@@ -611,7 +707,9 @@ export default function StartupDetailPage() {
             Commit {formatMoney(Number(amount) || 0)}
           </Button>
           <p className="text-center text-[10px] leading-relaxed text-subtle">
-            This demo records commitments instantly and does not move real money.
+            Commitments are recorded against this startup and shared with its founder. When card
+            checkout is enabled, you&rsquo;ll finish on Stripe&rsquo;s secure checkout before the
+            commitment is confirmed.
           </p>
         </form>
       </Modal>

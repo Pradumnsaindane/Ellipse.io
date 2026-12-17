@@ -5,7 +5,9 @@ import { PageSpinner } from '@/components/ui/Skeleton'
 import { AuthProvider } from '@/lib/auth'
 
 const BlogPage = lazy(() => import('@/pages/BlogPage'))
+const CopilotPage = lazy(() => import('@/pages/CopilotPage'))
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
+const DomainsPage = lazy(() => import('@/pages/DomainsPage'))
 const EditStartupPage = lazy(() => import('@/pages/EditStartupPage'))
 const ExplorePage = lazy(() => import('@/pages/ExplorePage'))
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'))
@@ -50,6 +52,8 @@ export default function App() {
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/explore" element={<ExplorePage />} />
+            <Route path="/copilot" element={<CopilotPage />} />
+            <Route path="/domains" element={<DomainsPage />} />
             <Route path="/startups/:slug" element={<StartupDetailPage />} />
             <Route path="/startups/:slug/edit" element={<EditStartupPage />} />
             <Route path="/login" element={<LoginPage />} />

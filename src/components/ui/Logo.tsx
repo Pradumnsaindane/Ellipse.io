@@ -5,10 +5,12 @@ import { cn } from '@/lib/cn'
 export function Logo({
   className,
   textClassName,
+  imageClassName,
   onClick,
 }: {
   className?: string
   textClassName?: string
+  imageClassName?: string
   onClick?: () => void
 }) {
   return (
@@ -22,7 +24,7 @@ export function Logo({
         src={logo}
         alt=""
         aria-hidden="true"
-        className="size-8 shrink-0 object-contain"
+        className={cn('size-8 shrink-0 object-contain', imageClassName)}
       />
       <span
         className={cn(

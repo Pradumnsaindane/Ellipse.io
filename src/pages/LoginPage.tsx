@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { AuthLayout } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Input'
+import { LegalModal, type LegalDocument } from '@/components/ui/LegalModal'
 import { PageSpinner } from '@/components/ui/Skeleton'
 import { TurnstileWidget, turnstileEnabled } from '@/components/ui/Turnstile'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -29,6 +30,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
   const [captchaToken, setCaptchaToken] = useState<string | null>(null)
   const [captchaKey, setCaptchaKey] = useState(0)
+  const [legalDoc, setLegalDoc] = useState<LegalDocument>(null)
 
   const resetCaptcha = () => {
     setCaptchaToken(null)
@@ -170,8 +172,25 @@ export default function LoginPage() {
       ) : null}
 
       <p className="mt-6 text-center text-[10px] leading-relaxed text-subtle">
-        By continuing, you agree to the Ellipse Terms and Privacy Policy.
+        By continuing, you agree to the Ellipse{' '}
+        <button
+          type="button"
+          onClick={() => setLegalDoc('terms')}
+          className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+        >
+          Terms
+        </button>{' '}
+        and{' '}
+        <button
+          type="button"
+          onClick={() => setLegalDoc('privacy')}
+          className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+        >
+          Privacy Policy
+        </button>
+        .
       </p>
+      <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
     </AuthLayout>
   )
 }

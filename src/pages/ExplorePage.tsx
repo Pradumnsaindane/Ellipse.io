@@ -1,6 +1,7 @@
 import { Compass, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { SiteHeader } from '@/components/layout/SiteHeader'
 import { StartupCard } from '@/components/startups/StartupCard'
@@ -30,19 +31,25 @@ const fallbackCategories = [
 const stages = ['All', 'Idea', 'Pre-seed', 'Seed', 'Series A', 'Series B+', 'Revenue']
 
 type Sort = 'newest' | 'trending' | 'most_funded' | 'goal'
+const PAGE_SIZE = 9
 
 export default function ExplorePage() {
   usePageTitle('Explore startups')
-  const [search, setSearch] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [category, setCategory] = useState('All')
-  const [stage, setStage] = useState('All')
+  const [params] = useSearchParams()
+  const initialCategory = params.get('category')?.trim() || 'All'
+  const initialStage = params.get('stage')?.trim() || 'All'
+  const initialSearch = params.get('q')?.trim() || ''
+  const [search, setSearch] = useState(initialSearch)
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch)
+  const [category, setCategory] = useState(initialCategory)
+  const [stage, setStage] = useState(initialStage)
   const [sort, setSort] = useState<Sort>('newest')
   const [page, setPage] = useState(1)
   const [data, setData] = useState<PaginatedStartups | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
+  const reduced = useReducedMotion()
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -65,7 +72,7 @@ export default function ExplorePage() {
         stage,
         sort,
         page,
-        limit: 9,
+        limit: PAGE_SIZE,
       })
       .then((result) => {
         if (!cancelled) setData(result)
@@ -124,6 +131,8 @@ export default function ExplorePage() {
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
                 <Input
+                  id="startup-search"
+                  name="q"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Search startups, industries, or ideas"
@@ -144,6 +153,8 @@ export default function ExplorePage() {
               <div className="flex items-center gap-2">
                 <div className="w-32">
                   <Select
+                    id="startup-stage"
+                    name="stage"
                     value={stage}
                     onChange={(event) => {
                       setStage(event.target.value)
@@ -161,6 +172,8 @@ export default function ExplorePage() {
                 </div>
                 <div className="w-36">
                   <Select
+                    id="startup-sort"
+                    name="sort"
                     value={sort}
                     onChange={(event) => {
                       setSort(event.target.value as Sort)
@@ -205,10 +218,14 @@ export default function ExplorePage() {
         <section className="container-page py-10 sm:py-14">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-[12px] font-medium text-muted">{resultLabel}</p>
+              <p className="text-[12px] font-medium text-muted">
+                {loading && data ? 'Updating results…' : resultLabel}
+              </p>
               {data && !loading ? (
                 <p className="mt-1 text-[11px] text-subtle">
-                  Page {data.page} of {data.totalPages}
+                  {data.total > 0
+                    ? `Showing ${(data.page - 1) * PAGE_SIZE + 1}–${Math.min(data.page * PAGE_SIZE, data.total)} of ${data.total} · page ${data.page} of ${data.totalPages}`
+                    : `Page ${data.page} of ${data.totalPages}`}
                 </p>
               ) : null}
             </div>
@@ -230,6 +247,63 @@ export default function ExplorePage() {
             </div>
           </div>
 
+          {hasFilters ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-medium text-subtle">Active filters</span>
+              {debouncedSearch ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[10px] font-medium text-muted transition-colors hover:border-zinc-300 hover:text-ink"
+                >
+                  &ldquo;{debouncedSearch}&rdquo;
+                  <X className="size-3" />
+                </button>
+              ) : null}
+              {category !== 'All' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory('All')
+                    setPage(1)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[10px] font-medium text-muted transition-colors hover:border-zinc-300 hover:text-ink"
+                >
+                  {category}
+                  <X className="size-3" />
+                </button>
+              ) : null}
+              {stage !== 'All' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStage('All')
+                    setPage(1)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[10px] font-medium text-muted transition-colors hover:border-zinc-300 hover:text-ink"
+                >
+                  {stage}
+                  <X className="size-3" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {loading && data ? (
+            <div className="mt-4 h-0.5 overflow-hidden rounded-full bg-panel">
+              {reduced ? (
+                <div className="h-full w-full rounded-full bg-brand/50" />
+              ) : (
+                <motion.div
+                  className="h-full w-1/3 rounded-full bg-brand/70"
+                  initial={{ x: '-100%' }}
+                  animate={{ x: '300%' }}
+                  transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+                />
+              )}
+            </div>
+          ) : null}
+
           {error ? (
             <div className="mt-10 rounded-[20px] border border-red-100 bg-red-50/60 p-8 text-center">
               <p className="text-sm font-semibold text-red-700">We couldn&rsquo;t load startups.</p>
@@ -245,7 +319,7 @@ export default function ExplorePage() {
             </div>
           ) : null}
 
-          {!error && loading ? (
+          {!error && loading && !data ? (
             <div className="mt-7 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }).map((_, index) => (
                 <div key={index} className="overflow-hidden rounded-[20px] border border-line bg-white">
@@ -261,10 +335,22 @@ export default function ExplorePage() {
             </div>
           ) : null}
 
-          {!error && !loading && data && data.items.length > 0 ? (
-            <div className="mt-7 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {data.items.map((startup) => (
-                <StartupCard key={startup.id} startup={startup} />
+          {!error && data && data.items.length > 0 ? (
+            <div
+              className={cn(
+                'mt-7 grid gap-5 transition-opacity duration-300 sm:grid-cols-2 lg:grid-cols-3',
+                loading && 'pointer-events-none opacity-50',
+              )}
+            >
+              {data.items.map((startup, index) => (
+                <motion.div
+                  key={startup.id}
+                  initial={reduced ? false : { opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, delay: index * 0.045, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <StartupCard startup={startup} />
+                </motion.div>
               ))}
             </div>
           ) : null}

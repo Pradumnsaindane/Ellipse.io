@@ -1,14 +1,14 @@
-import { AwardsSection } from '@/components/landing/AwardsSection'
+import { AiToolsSection } from '@/components/landing/AiToolsSection'
 import { BentoSection } from '@/components/landing/BentoSection'
-import { CarouselSection } from '@/components/landing/CarouselSection'
-import { CredibilitySection } from '@/components/landing/CredibilitySection'
-import { DownloadSection } from '@/components/landing/DownloadSection'
+import { CtaSection } from '@/components/landing/CtaSection'
+import { EcosystemSection } from '@/components/landing/EcosystemSection'
 import { FaqSection } from '@/components/landing/FaqSection'
-import { FeatureStories } from '@/components/landing/FeatureStories'
 import { HeroSection } from '@/components/landing/HeroSection'
-import { LatestUpdatesSection } from '@/components/landing/LatestUpdatesSection'
+import { HowItWorksSection } from '@/components/landing/HowItWorksSection'
+import { InvestorSection } from '@/components/landing/InvestorSection'
+import { MediaShowcaseSection } from '@/components/landing/MediaShowcaseSection'
 import { PricingSection } from '@/components/landing/PricingSection'
-import { SmartToolsSection } from '@/components/landing/SmartToolsSection'
+import { ProductTourSection } from '@/components/landing/ProductTourSection'
 import { TestimonialsSection } from '@/components/landing/TestimonialsSection'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { SiteHeader } from '@/components/layout/SiteHeader'
@@ -22,17 +22,17 @@ export default function HomePage() {
       <SiteHeader />
       <main>
         <HeroSection />
-        <AwardsSection />
+        <EcosystemSection />
         <BentoSection />
-        <FeatureStories />
-        <CredibilitySection />
-        <CarouselSection />
-        <SmartToolsSection />
+        <HowItWorksSection />
+        <ProductTourSection />
+        <MediaShowcaseSection />
+        <InvestorSection />
         <PricingSection />
         <FaqSection />
         <TestimonialsSection />
-        <LatestUpdatesSection />
-        <DownloadSection />
+        <AiToolsSection />
+        <CtaSection />
       </main>
       <SiteFooter />
     </div>
