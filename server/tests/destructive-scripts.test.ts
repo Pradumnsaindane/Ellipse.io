@@ -25,6 +25,7 @@ const PROD_VALID = {
 function scriptEnv(databasePath: string, overrides: Record<string, string> = {}) {
   return {
     DATABASE_PATH: databasePath,
+    ALLOW_EMPTY_PRODUCTION_DATABASE: 'false',
     LOG_LEVEL: 'error',
     APP_ORIGIN: 'https://ellipse.example',
     HOST: '127.0.0.1',
@@ -174,7 +175,11 @@ test('production db:reset with override recreates schema at DATABASE_PATH only, 
 
 test('production db:seed without --force initializes the schema but seeds no demo accounts', () => {
   const dbPath = tmpDbPath('seed-prod-noforce')
-  const result = runScript('scripts/seed.mjs', [], scriptEnv(dbPath, { ...PROD_VALID }))
+  const result = runScript(
+    'scripts/seed.mjs',
+    [],
+    scriptEnv(dbPath, { ...PROD_VALID, ALLOW_EMPTY_PRODUCTION_DATABASE: 'true' }),
+  )
   assert.ifError(result.error)
   assert.equal(result.status, 0, String(result.stderr).slice(0, 400))
   assert.equal(queryCount(dbPath, 'SELECT COUNT(*) AS n FROM users'), 0)

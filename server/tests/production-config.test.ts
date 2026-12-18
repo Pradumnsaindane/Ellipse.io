@@ -5,6 +5,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -30,6 +31,7 @@ function prodEnv(overrides: Record<string, string>, databasePath: string) {
     HOST: '127.0.0.1',
     PORT: '8799',
     DATABASE_PATH: databasePath,
+    ALLOW_EMPTY_PRODUCTION_DATABASE: 'false',
     LOG_LEVEL: 'error',
     DEMO_MODE: 'false',
     SEED_DEMO_DATA: 'false',
@@ -69,6 +71,43 @@ function refuseCase(name: string, overrides: Record<string, string>, pattern: Re
 
 refuseCase('missing RESEND_API_KEY', {}, /RESEND_API_KEY is required in production/)
 refuseCase(
+  'missing production database',
+  { ...VALID_EMAIL },
+  /refusing to create an empty database/,
+)
+test('production refuses an existing empty database without initializing it', () => {
+  const databasePath = join(tmpdir(), `ellipse-prodconfig-empty-${randomUUID()}.db`)
+  const emptyDatabase = new DatabaseSync(databasePath)
+  emptyDatabase.close()
+
+  const result = spawnSync(process.execPath, ['server/index.ts'], {
+    cwd: root,
+    env: prodEnv(VALID_EMAIL, databasePath),
+    encoding: 'utf8',
+    timeout: 20_000,
+  })
+  assert.ifError(result.error)
+  assert.notEqual(result.status, 0)
+  assert.match(String(result.stderr), /has no users table/)
+  assert.equal(existsSync(databasePath), true, 'existing database must not be deleted')
+  rmSync(databasePath, { force: true })
+})
+refuseCase(
+  'localhost APP_ORIGIN',
+  { ...VALID_EMAIL, APP_ORIGIN: 'http://localhost:5173' },
+  /public HTTPS origins in production/,
+)
+refuseCase(
+  'HTTP production APP_ORIGIN',
+  { ...VALID_EMAIL, APP_ORIGIN: 'http://ellipse.example' },
+  /public HTTPS origins in production/,
+)
+refuseCase(
+  'localhost in APP_ORIGINS',
+  { ...VALID_EMAIL, APP_ORIGINS: 'https://www.ellipse.example,http://localhost:5173' },
+  /public HTTPS origins in production/,
+)
+refuseCase(
   'empty EMAIL_FROM',
   { RESEND_API_KEY: 're_test_fake' },
   /EMAIL_FROM is required in production/,
@@ -97,6 +136,16 @@ refuseCase(
     TURNSTILE_ALLOWED_HOSTNAMES: 'https://evil.example',
   },
   /not a bare hostname/,
+)
+refuseCase(
+  'Turnstile allowlist includes localhost',
+  {
+    ...VALID_EMAIL,
+    TURNSTILE_SECRET_KEY: 'secret-x',
+    VITE_TURNSTILE_SITE_KEY: 'site-x',
+    TURNSTILE_ALLOWED_HOSTNAMES: 'ellipse.example,localhost',
+  },
+  /cannot contain localhost or loopback hostnames in production/,
 )
 refuseCase(
   'partial Supabase configuration (URL only)',
@@ -187,7 +236,7 @@ async function bootAndProbe(
 }
 
 await bootAndProbe(
-  'all integrations configured (monitoring warn-only, loopback hostname warns)',
+  'all integrations configured (monitoring warn-only, public Turnstile hostname)',
   {
     ...VALID_EMAIL,
     SUPABASE_URL: 'https://example.supabase.co',
@@ -195,13 +244,14 @@ await bootAndProbe(
     SUPABASE_STORAGE_BUCKET: 'ellipse-test',
     TURNSTILE_SECRET_KEY: 'secret-x',
     VITE_TURNSTILE_SITE_KEY: 'site-x',
-    TURNSTILE_ALLOWED_HOSTNAMES: 'ellipse.example,localhost',
+    TURNSTILE_ALLOWED_HOSTNAMES: 'ellipse.example',
+    ALLOW_EMPTY_PRODUCTION_DATABASE: 'true',
   },
-  [/backend error monitoring \(GlitchTip\/Sentry\) is disabled/, /loopback hostname in production/],
+  [/backend error monitoring \(GlitchTip\/Sentry\) is disabled/, /ALLOW_EMPTY_PRODUCTION_DATABASE=true/],
 )
 
 await bootAndProbe(
   'optional integrations unset (local disk + manual payments + CAPTCHA off warn but boot)',
-  { ...VALID_EMAIL },
+  { ...VALID_EMAIL, ALLOW_EMPTY_PRODUCTION_DATABASE: 'true' },
   [/uploads will use local disk/, /Turnstile CAPTCHA is disabled in production/],
 )

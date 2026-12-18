@@ -28,6 +28,8 @@ services:
         sync: false
       - key: DATABASE_PATH
         value: /data/ellipse.db
+      - key: ALLOW_EMPTY_PRODUCTION_DATABASE
+        value: "false"
       - key: UPLOAD_DIR
         value: /data/uploads
       - key: TRUST_PROXY

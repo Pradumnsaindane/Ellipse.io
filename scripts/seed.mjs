@@ -11,6 +11,9 @@ import { exitIfDestructiveRefused } from '../server/destructive-guard.ts'
 const args = process.argv.slice(2)
 if (args.includes('--force')) {
   exitIfDestructiveRefused('seed-force')
+  if (process.env.NODE_ENV === 'production') {
+    process.env.ALLOW_EMPTY_PRODUCTION_DATABASE = 'true'
+  }
 }
 
 const { runSeedCli } = await import('../server/seed.ts')

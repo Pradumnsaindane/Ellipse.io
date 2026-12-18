@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { config } from './config.ts'
@@ -10,6 +10,28 @@ import { config } from './config.ts'
  */
 function openDatabase(): DatabaseSync {
   try {
+    if (config.isProduction && !config.allowEmptyProductionDatabase) {
+      if (!existsSync(config.databasePath)) {
+        throw new Error(
+          `Production database not found at ${config.databasePath}; refusing to create an empty database. Restore a verified backup before starting.`,
+        )
+      }
+
+      const probe = new DatabaseSync(config.databasePath, { readOnly: true })
+      try {
+        const usersTable = probe
+          .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'users'")
+          .get()
+        if (!usersTable) {
+          throw new Error(
+            `Production database at ${config.databasePath} has no users table; refusing to initialize an empty database.`,
+          )
+        }
+      } finally {
+        probe.close()
+      }
+    }
+
     mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 })
     const connection = new DatabaseSync(config.databasePath)
 

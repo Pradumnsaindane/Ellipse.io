@@ -12,6 +12,10 @@ import { exitIfDestructiveRefused } from '../server/destructive-guard.ts'
 
 exitIfDestructiveRefused('db-reset')
 
+if (process.env.NODE_ENV === 'production') {
+  process.env.ALLOW_EMPTY_PRODUCTION_DATABASE = 'true'
+}
+
 const { config } = await import('../server/config.ts')
 
 for (const suffix of ['', '-wal', '-shm']) {

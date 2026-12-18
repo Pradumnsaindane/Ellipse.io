@@ -42,6 +42,7 @@ const envSchema = z.object({
 
   DATABASE_PATH: z.string().trim().optional(),
   UPLOAD_DIR: z.string().trim().optional(),
+  ALLOW_EMPTY_PRODUCTION_DATABASE: z.enum(['true', 'false']).default('false'),
   // 0 is safe by default; set 1 only behind exactly one trusted reverse proxy.
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
   SESSION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
@@ -122,6 +123,17 @@ function normalizeOrigin(value: string): string | null {
   }
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase()
+  return (
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost') ||
+    normalized === '::1' ||
+    normalized === '[::1]' ||
+    /^127(?:\.\d{1,3}){3}$/.test(normalized)
+  )
+}
+
 const configuredOrigins = [env.APP_ORIGIN, ...(env.APP_ORIGINS?.split(',') ?? [])]
   .map((value) => value?.trim())
   .filter((value): value is string => Boolean(value))
@@ -144,6 +156,20 @@ if (isProduction && allowedOrigins.size === 0) {
   throw new Error('Set APP_ORIGIN (for example https://ellipse.io) when NODE_ENV=production')
 }
 
+if (
+  isProduction &&
+  configuredOrigins.some((origin) => {
+    const normalized = normalizeOrigin(origin)
+    if (!normalized) return true
+    const url = new URL(normalized)
+    return url.protocol !== 'https:' || isLoopbackHostname(url.hostname)
+  })
+) {
+  throw new Error(
+    'APP_ORIGIN and APP_ORIGINS must contain only public HTTPS origins in production; localhost and loopback origins are not allowed.',
+  )
+}
+
 if (!isProduction) {
   for (const origin of [
     'http://localhost:5173',
@@ -156,20 +182,6 @@ if (!isProduction) {
 }
 
 const appUrl = configuredOrigins[0] ? normalizeOrigin(configuredOrigins[0]) : 'http://localhost:5173'
-
-if (isProduction && appUrl && !appUrl.startsWith('https://')) {
-  console.warn(
-    'APP_ORIGIN is not HTTPS in production. Secure session cookies will be rejected by browsers; terminate TLS before accepting sign-ins.',
-  )
-}
-
-if (isProduction && appUrl && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(new URL(appUrl).hostname)) {
-  console.warn(
-    'APP_ORIGIN points at localhost in production. Sign-in POSTs from the public domain will be rejected with 403 ORIGIN_NOT_ALLOWED.',
-  )
-}
-
-
 
 const seedDemoData =
   env.SEED_DEMO_DATA === undefined ? !isProduction || demoMode : env.SEED_DEMO_DATA === 'true'
@@ -225,7 +237,22 @@ const turnstileAllowedHostnames = (env.TURNSTILE_ALLOWED_HOSTNAMES ?? '')
   .map((value) => value.trim().toLowerCase())
   .filter(Boolean)
 
+if (
+  isProduction &&
+  turnstileAllowedHostnames.some((hostname) => isLoopbackHostname(hostname))
+) {
+  throw new Error(
+    'TURNSTILE_ALLOWED_HOSTNAMES cannot contain localhost or loopback hostnames in production.',
+  )
+}
+
 if (isProduction) {
+  if (env.ALLOW_EMPTY_PRODUCTION_DATABASE === 'true') {
+    console.warn(
+      'ALLOW_EMPTY_PRODUCTION_DATABASE=true: production may initialize an empty SQLite database. Unset this after an intentional first-time bootstrap.',
+    )
+  }
+
   // Email verification and password reset are core auth flows: without a
   // working sender, new accounts can never verify and nobody can recover a
   // password. Refuse to boot instead of silently outbox-ing those emails.
@@ -265,15 +292,6 @@ if (isProduction) {
         'TURNSTILE_ALLOWED_HOSTNAMES contains an entry that is not a bare hostname (no scheme, port, wildcard, or path).',
       )
     }
-    if (
-      turnstileAllowedHostnames.some((host) =>
-        ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host),
-      )
-    ) {
-      console.warn(
-        'TURNSTILE_ALLOWED_HOSTNAMES includes a loopback hostname in production: tokens issued for localhost will be accepted. Remove loopback entries before accepting users.',
-      )
-    }
   } else {
     console.warn(
       'Turnstile CAPTCHA is disabled in production (TURNSTILE_SECRET_KEY and VITE_TURNSTILE_SITE_KEY are not set).',
@@ -302,6 +320,7 @@ export const config = Object.freeze({
   root: projectRoot,
   databasePath: resolve(projectRoot, env.DATABASE_PATH ?? 'server/data/ellipse.db'),
   uploadsDir: resolve(projectRoot, env.UPLOAD_DIR ?? 'server/uploads'),
+  allowEmptyProductionDatabase: env.ALLOW_EMPTY_PRODUCTION_DATABASE === 'true',
   seedDemoData,
   demoMode,
   emailVerificationRequired,
