@@ -175,6 +175,23 @@ test('registration validates input and issues a secure session cookie', async ()
   })
   assert.equal(duplicate.status, 409)
   assert.equal(field(duplicate.body, 'error', 'code'), 'EMAIL_TAKEN')
+
+  const { registerUser } = await import('../services/auth-service.ts')
+  const concurrent = await Promise.allSettled(
+    ['First', 'Second'].map((name) =>
+      registerUser({
+        name: `${name} Applicant`,
+        email: 'race@test.dev',
+        password: 'Password123!',
+      }),
+    ),
+  )
+  assert.equal(concurrent.filter((result) => result.status === 'fulfilled').length, 1)
+  assert.equal(concurrent.filter((result) => result.status === 'rejected').length, 1)
+  assert.equal(
+    Number((db.prepare('SELECT COUNT(*) AS total FROM users WHERE email = ?').get('race@test.dev') as { total: number }).total),
+    1,
+  )
 })
 
 test('unverified accounts must confirm their email before publishing, funding, or help', async () => {
@@ -215,8 +232,13 @@ test('unverified accounts must confirm their email before publishing, funding, o
   }
 
   const token = latestEmailToken('unverified@test.dev', '/verify-email')
-  const verified = await call('/auth/verify-email', { method: 'POST', body: { token } })
-  assert.equal(verified.status, 200)
+  const verificationAttempts = await Promise.all(
+    [0, 1].map(() => call('/auth/verify-email', { method: 'POST', body: { token } })),
+  )
+  assert.deepEqual(
+    verificationAttempts.map((response) => response.status).sort(),
+    [200, 400],
+  )
 
   const me = await call('/auth/me', { cookie })
   assert.equal(field(me.body, 'user', 'emailVerified'), true)
@@ -565,11 +587,15 @@ test('password reset is single-use, revokes sessions, and verifies the address',
   assert.equal(forgot.status, 200)
 
   const token = latestEmailToken('unverified@test.dev', '/reset-password')
-  const reset = await call('/auth/reset-password', {
-    method: 'POST',
-    body: { token, password: 'BrandNewPass123!' },
-  })
-  assert.equal(reset.status, 200)
+  const resetAttempts = await Promise.all(
+    ['BrandNewPass123!', 'OtherNewPass456!'].map((password) =>
+      call('/auth/reset-password', { method: 'POST', body: { token, password } }),
+    ),
+  )
+  assert.deepEqual(
+    resetAttempts.map((response) => response.status).sort(),
+    [200, 400],
+  )
 
   const revoked = await call('/auth/me', { cookie: oldCookie })
   assert.equal(field(revoked.body, 'user'), null)
@@ -580,9 +606,14 @@ test('password reset is single-use, revokes sessions, and verifies the address',
   })
   assert.equal(oldPassword.status, 401)
 
+  const winningPassword = resetAttempts.find((response) => response.status === 200)
+  assert.ok(winningPassword)
+  const passwordFromWinningAttempt = resetAttempts.indexOf(winningPassword) === 0
+    ? 'BrandNewPass123!'
+    : 'OtherNewPass456!'
   const newPassword = await call('/auth/login', {
     method: 'POST',
-    body: { email: 'unverified@test.dev', password: 'BrandNewPass123!' },
+    body: { email: 'unverified@test.dev', password: passwordFromWinningAttempt },
   })
   assert.equal(newPassword.status, 200)
   assert.equal(field(newPassword.body, 'user', 'emailVerified'), true)

@@ -137,13 +137,15 @@ function recentToken(userId: string, purpose: AuthTokenPurpose): boolean {
 }
 
 function sendVerificationEmail(user: UserRow): void {
-  const token = issueAuthToken(user.id, 'verify_email', EMAIL_VERIFICATION_TTL_MS)
-  queueEmail({
-    to: user.email,
-    ...verificationEmail({
-      name: user.name,
-      verifyUrl: `${config.appUrl}/verify-email?token=${encodeURIComponent(token)}`,
-    }),
+  transaction(() => {
+    const token = issueAuthToken(user.id, 'verify_email', EMAIL_VERIFICATION_TTL_MS)
+    queueEmail({
+      to: user.email,
+      ...verificationEmail({
+        name: user.name,
+        verifyUrl: `${config.appUrl}/verify-email?token=${encodeURIComponent(token)}`,
+      }),
+    })
   })
 }
 
@@ -156,16 +158,25 @@ export async function registerUser(data: z.infer<typeof registerSchema>): Promis
 
   const id = `usr_${randomUUID()}`
   const passwordHash = await hashPassword(data.password)
-  run(
-    `INSERT INTO users (id, name, email, password_hash, avatar_url, bio, role, created_at)
-     VALUES (?, ?, ?, ?, NULL, NULL, 'founder', ?)`,
-    [id, data.name, data.email, passwordHash, nowIso()],
-  )
+  try {
+    return transaction(() => {
+      run(
+        `INSERT INTO users (id, name, email, password_hash, avatar_url, bio, role, created_at)
+         VALUES (?, ?, ?, ?, NULL, NULL, 'founder', ?)`,
+        [id, data.name, data.email, passwordHash, nowIso()],
+      )
 
-  const session = createSession(id)
-  const user = getOne<UserRow>('SELECT * FROM users WHERE id = ?', [id])!
-  sendVerificationEmail(user)
-  return { user: toAuthUser(user), token: session.token, expiresAt: session.expiresAt }
+      const session = createSession(id)
+      const user = getOne<UserRow>('SELECT * FROM users WHERE id = ?', [id])!
+      sendVerificationEmail(user)
+      return { user: toAuthUser(user), token: session.token, expiresAt: session.expiresAt }
+    })
+  } catch (error) {
+    if (getOne<{ id: string }>('SELECT id FROM users WHERE email = ?', [data.email])) {
+      throw new HttpError(409, 'EMAIL_TAKEN', 'An account with this email already exists.')
+    }
+    throw error
+  }
 }
 
 /** Verify credentials and issue a new session. */
@@ -201,23 +212,28 @@ export function verifyEmailToken(token: string): string {
   }
 
   transaction(() => {
-    run('UPDATE auth_tokens SET consumed_at = ? WHERE id = ?', [nowIso(), row.id])
+    const now = nowIso()
+    const consumed = run(
+      'UPDATE auth_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?',
+      [now, row.id, now],
+    )
+    if (Number(consumed.changes) !== 1) {
+      throw new HttpError(400, 'INVALID_TOKEN', 'This link has already been used. Request a new one.')
+    }
     run('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?', [
-      nowIso(),
+      now,
       row.user_id,
     ])
+    if (!user.email_verified_at) {
+      queueEmail({
+        to: user.email,
+        ...welcomeEmail({
+          name: user.name,
+          dashboardUrl: `${config.appUrl}/dashboard`,
+        }),
+      })
+    }
   })
-
-  // Welcome only on the first confirmation, never on a duplicate click.
-  if (!user.email_verified_at) {
-    queueEmail({
-      to: user.email,
-      ...welcomeEmail({
-        name: user.name,
-        dashboardUrl: `${config.appUrl}/dashboard`,
-      }),
-    })
-  }
 
   return row.user_id
 }
@@ -236,16 +252,18 @@ export function resendVerificationEmail(userId: string): boolean {
  * returns the same response either way, which prevents account enumeration.
  */
 export function requestPasswordReset(email: string): void {
-  const user = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [email])
-  if (!user || recentToken(user.id, 'reset_password')) return
+  transaction(() => {
+    const user = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [email])
+    if (!user || recentToken(user.id, 'reset_password')) return
 
-  const token = issueAuthToken(user.id, 'reset_password', PASSWORD_RESET_TTL_MS)
-  queueEmail({
-    to: user.email,
-    ...passwordResetEmail({
-      name: user.name,
-      resetUrl: `${config.appUrl}/reset-password?token=${encodeURIComponent(token)}`,
-    }),
+    const token = issueAuthToken(user.id, 'reset_password', PASSWORD_RESET_TTL_MS)
+    queueEmail({
+      to: user.email,
+      ...passwordResetEmail({
+        name: user.name,
+        resetUrl: `${config.appUrl}/reset-password?token=${encodeURIComponent(token)}`,
+      }),
+    })
   })
 }
 
@@ -263,7 +281,13 @@ export async function resetPassword(token: string, password: string): Promise<st
   const passwordHash = await hashPassword(password)
   const now = nowIso()
   transaction(() => {
-    run('UPDATE auth_tokens SET consumed_at = ? WHERE id = ?', [now, row.id])
+    const consumed = run(
+      'UPDATE auth_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?',
+      [now, row.id, now],
+    )
+    if (Number(consumed.changes) !== 1) {
+      throw new HttpError(400, 'INVALID_TOKEN', 'This link has already been used. Request a new one.')
+    }
     run(
       'UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?',
       [passwordHash, now, user.id],
@@ -273,11 +297,10 @@ export async function resetPassword(token: string, password: string): Promise<st
       user.id,
       'reset_password',
     ])
-  })
-
-  queueEmail({
-    to: user.email,
-    ...passwordChangedEmail({ name: user.name, loginUrl: `${config.appUrl}/login` }),
+    queueEmail({
+      to: user.email,
+      ...passwordChangedEmail({ name: user.name, loginUrl: `${config.appUrl}/login` }),
+    })
   })
   return user.id
 }
