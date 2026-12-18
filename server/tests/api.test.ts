@@ -508,7 +508,34 @@ test('uploads reject spoofed content and accept real images', async () => {
     headers: { cookie: founderCookie },
   })
   assert.equal(gone.status, 404)
+
+  const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF')
+  const pdfForm = new FormData()
+  pdfForm.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), 'pitch.pdf')
+  const pdfUpload = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { cookie: founderCookie },
+    body: pdfForm,
+  })
+  assert.equal(pdfUpload.status, 201)
+  const pdfResult = (await pdfUpload.json()) as Record<string, unknown>
+  const pdfUrl = field<string>(pdfResult, 'file', 'url')
+  assert.match(pdfUrl, /^\/uploads\/[a-f0-9-]+\.pdf$/)
+
+  const anonymousPdf = await fetch(`${base}${pdfUrl}`)
+  assert.equal(anonymousPdf.status, 401)
+  const authenticatedPdf = await fetch(`${base}${pdfUrl}`, { headers: { cookie: founderCookie } })
+  assert.equal(authenticatedPdf.status, 200)
+  assert.equal(await authenticatedPdf.text(), pdfBytes.toString())
+
+  const pdfFilename = pdfUrl.replace('/uploads/', '')
+  const pdfDeleted = await fetch(`${base}/api/uploads/${pdfFilename}`, {
+    method: 'DELETE',
+    headers: { cookie: founderCookie },
+  })
+  assert.equal(pdfDeleted.status, 200)
   rmSync(join(config.uploadsDir, filename), { force: true })
+  rmSync(join(config.uploadsDir, pdfFilename), { force: true })
 })
 
 test('mutations from an unknown browser origin are rejected', async () => {
