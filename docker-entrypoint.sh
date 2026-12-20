@@ -6,8 +6,8 @@ set -eu
 # boots the top-level directory is already owned by node and the recursive chown
 # is skipped, which keeps startup fast when uploads are large.
 if [ "$(id -u)" = "0" ]; then
-  data_dir="$(dirname "${DATABASE_PATH:-/data/ellipse.db}")"
-  upload_dir="${UPLOAD_DIR:-/data/uploads}"
+  data_dir="$(dirname "${DATABASE_PATH:-/var/data/ellipse.db}")"
+  upload_dir="${UPLOAD_DIR:-/var/data/uploads}"
   mkdir -p "$data_dir" "$upload_dir"
 
   if [ "$(stat -c %u "$data_dir")" != "1000" ]; then

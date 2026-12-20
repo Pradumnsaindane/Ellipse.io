@@ -4,10 +4,7 @@ import {
   Check,
   FileUp,
   Globe2,
-  ImagePlus,
-  Loader2,
   Sparkles,
-  UploadCloud,
 } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -15,6 +12,7 @@ import { toast } from 'sonner'
 import { categoryGradient } from '@/lib/categoryGradient'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Select, Textarea } from '@/components/ui/Input'
+import { FileUpload as AnimatedFileUpload } from '@/components/file-upload-web/FileUpload'
 import { api } from '@/lib/api'
 import { formatCompactMoney } from '@/lib/format'
 import type { StartupInput } from '@/lib/types'
@@ -111,6 +109,45 @@ function Section({
   )
 }
 
+function UploadTransaction({
+  accept,
+  allowedKinds,
+  limitLabel,
+  onChange,
+  onUploadingChange,
+  successMessage,
+}: {
+  accept: string
+  allowedKinds: ('image' | 'pdf')[]
+  limitLabel: string
+  onChange: (url: string) => void
+  onUploadingChange: (uploading: boolean) => void
+  successMessage: string
+}) {
+  const completed = useRef(new Set<string>())
+
+  return (
+    <AnimatedFileUpload
+      accept={accept}
+      allowedKinds={allowedKinds}
+      limitLabel={limitLabel}
+      maxBytes={5 * 1024 * 1024}
+      maxFiles={1}
+      particles={false}
+      accent="#0b6b7a"
+      onChange={(items) => {
+        onUploadingChange(items.some((item) => item.status === 'queued' || item.status === 'uploading'))
+        for (const item of items) {
+          if (item.status !== 'done' || !item.url || completed.current.has(item.id)) continue
+          completed.current.add(item.id)
+          onChange(item.url)
+          toast.success(successMessage)
+        }
+      }}
+    />
+  )
+}
+
 function ImageUpload({
   label,
   value,
@@ -124,51 +161,14 @@ function ImageUpload({
   onUploadingChange: (uploading: boolean) => void
   hint: string
 }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [uploading, setUploading] = useState(false)
-
-  const handleFile = async (file: File | undefined) => {
-    if (!file) return
-    setUploading(true)
-    onUploadingChange(true)
-    try {
-      const result = await api.upload(file)
-      onChange(result.url)
-      toast.success('Image uploaded.')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not upload image.')
-    } finally {
-      setUploading(false)
-      onUploadingChange(false)
-    }
-  }
-
   return (
     <div>
       <p className="text-[13px] font-medium">{label}</p>
       <div className="mt-2 flex items-center gap-3">
-        <div className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-[14px] border border-dashed border-line bg-panel">
-          {value ? (
-            <img src={value} alt="" className="size-full object-cover" />
-          ) : (
-            <ImagePlus className="size-5 text-subtle" />
-          )}
-          {uploading ? (
-            <span className="absolute inset-0 grid place-items-center bg-white/70">
-              <Loader2 className="size-4 animate-spin" />
-            </span>
-          ) : null}
+        <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-[14px] border border-dashed border-line bg-panel">
+          {value ? <img src={value} alt="" className="size-full object-cover" /> : <span className="text-[10px] text-subtle">Preview</span>}
         </div>
         <div className="min-w-0">
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-semibold hover:bg-panel"
-            disabled={uploading}
-          >
-            <UploadCloud className="size-3.5" />
-            {value ? 'Replace' : 'Upload'}
-          </button>
           <p className="mt-1 text-[10px] text-subtle">{hint}</p>
           {value ? (
             <button
@@ -181,13 +181,16 @@ function ImageUpload({
           ) : null}
         </div>
       </div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="hidden"
-        onChange={(event) => handleFile(event.target.files?.[0])}
-      />
+      <div className="mt-3">
+        <UploadTransaction
+          accept="image/png,image/jpeg,image/webp"
+          allowedKinds={['image']}
+          limitLabel="PNG, JPG or WebP · up to 5 MB"
+          onChange={onChange}
+          onUploadingChange={onUploadingChange}
+          successMessage="Image uploaded."
+        />
+      </div>
     </div>
   )
 }
@@ -201,25 +204,6 @@ function FileUpload({
   onChange: (url: string) => void
   onUploadingChange: (uploading: boolean) => void
 }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [uploading, setUploading] = useState(false)
-
-  const handleFile = async (file: File | undefined) => {
-    if (!file) return
-    setUploading(true)
-    onUploadingChange(true)
-    try {
-      const result = await api.upload(file)
-      onChange(result.url)
-      toast.success('Pitch deck uploaded.')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not upload file.')
-    } finally {
-      setUploading(false)
-      onUploadingChange(false)
-    }
-  }
-
   return (
     <div>
       <p className="text-[13px] font-medium">Pitch deck</p>
@@ -242,24 +226,17 @@ function FileUpload({
             Remove
           </button>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => inputRef.current?.click()}
-          disabled={uploading}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-[12px] border border-dashed border-line bg-panel/50 px-4 py-4 text-[11px] font-medium text-muted transition-colors hover:border-zinc-300 hover:text-ink"
-        >
-          {uploading ? <Loader2 className="size-4 animate-spin" /> : <FileUp className="size-4" />}
-          {uploading ? 'Uploading…' : 'Upload a PDF pitch deck'}
-        </button>
-      )}
-      <input
-        ref={inputRef}
-        type="file"
-        accept="application/pdf"
-        className="hidden"
-        onChange={(event) => handleFile(event.target.files?.[0])}
-      />
+      ) : null}
+      <div className="mt-3">
+        <UploadTransaction
+          accept="application/pdf"
+          allowedKinds={['pdf']}
+          limitLabel="PDF · up to 5 MB"
+          onChange={onChange}
+          onUploadingChange={onUploadingChange}
+          successMessage="Pitch deck uploaded."
+        />
+      </div>
     </div>
   )
 }

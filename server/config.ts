@@ -318,7 +318,10 @@ export const config = Object.freeze({
   trustProxy: env.TRUST_PROXY,
   sessionDays: env.SESSION_DAYS,
   root: projectRoot,
-  databasePath: resolve(projectRoot, env.DATABASE_PATH ?? 'server/data/ellipse.db'),
+  databasePath: resolve(
+    projectRoot,
+    env.DATABASE_PATH ?? (isProduction ? '/var/data/ellipse.db' : 'server/data/ellipse.db'),
+  ),
   uploadsDir: resolve(projectRoot, env.UPLOAD_DIR ?? 'server/uploads'),
   allowEmptyProductionDatabase: env.ALLOW_EMPTY_PRODUCTION_DATABASE === 'true',
   seedDemoData,

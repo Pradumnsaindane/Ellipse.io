@@ -6,7 +6,7 @@
 # No secret values belong in this file: entries marked `sync: false` are
 # prompted for in the dashboard at Blueprint apply time and stored by Render.
 # PORT is injected by Render at runtime — never set it here or in the
-# dashboard. HOST=0.0.0.0 and the /data paths come from the Dockerfile, and
+# dashboard. HOST=0.0.0.0 and the /var/data paths come from the Dockerfile, and
 # are repeated below as runtime env for clarity.
 
 services:
@@ -18,7 +18,7 @@ services:
     healthCheckPath: /api/health/ready
     disk:
       name: ellipse-data
-      mountPath: /data
+      mountPath: /var/data
       sizeGB: 10
     envVars:
       # Runtime configuration
@@ -27,11 +27,11 @@ services:
       - key: APP_ORIGIN
         sync: false
       - key: DATABASE_PATH
-        value: /data/ellipse.db
+        value: /var/data/ellipse.db
       - key: ALLOW_EMPTY_PRODUCTION_DATABASE
         value: "false"
       - key: UPLOAD_DIR
-        value: /data/uploads
+        value: /var/data/uploads
       - key: TRUST_PROXY
         value: "1"
       - key: RESEND_API_KEY

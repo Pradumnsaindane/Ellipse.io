@@ -40,13 +40,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends gosu \
     && rm -rf /var/lib/apt/lists/* \
     && chmod +x /usr/local/bin/ellipse-entrypoint \
-    && mkdir -p /data/uploads \
-    && chown -R node:node /app /data
+    && mkdir -p /var/data/uploads \
+    && chown -R node:node /app /var/data
 
 ENV PORT=8787 \
     HOST=0.0.0.0 \
-    DATABASE_PATH=/data/ellipse.db \
-    UPLOAD_DIR=/data/uploads \
+    DATABASE_PATH=/var/data/ellipse.db \
+    UPLOAD_DIR=/var/data/uploads \
     TRUST_PROXY=0
 
 EXPOSE 8787

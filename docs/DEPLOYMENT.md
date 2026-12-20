@@ -25,9 +25,9 @@ Render, Fly.io, Railway, a VPS, or Docker with a named volume all work.
 | `APP_ORIGINS` | optional extra origins, comma-separated |
 | `PORT` | `8787` |
 | `HOST` | `0.0.0.0` in containers; `127.0.0.1` for local dev |
-| `DATABASE_PATH` | absolute path on the persistent volume, e.g. `/data/ellipse.db` |
+| `DATABASE_PATH` | absolute path on the persistent volume, e.g. `/var/data/ellipse.db` |
 | `ALLOW_EMPTY_PRODUCTION_DATABASE` | `false` (default); set `true` only for an intentional first-time bootstrap, then unset |
-| `UPLOAD_DIR` | absolute path on the volume, e.g. `/data/uploads` |
+| `UPLOAD_DIR` | absolute path on the volume, e.g. `/var/data/uploads` |
 | `TRUST_PROXY` | `0` direct, `1` behind exactly one trusted proxy |
 | `SEED_DEMO_DATA` | `false`; production refuses to boot when `true` |
 | `DEMO_MODE` | `false`; production refuses to boot when `true` |
@@ -97,14 +97,14 @@ docker run -d --name ellipse \
   -p 8787:8787 \
   -e NODE_ENV=production \
   -e APP_ORIGIN=https://your-domain.com \
-  -e DATABASE_PATH=/data/ellipse.db \
-  -e UPLOAD_DIR=/data/uploads \
+  -e DATABASE_PATH=/var/data/ellipse.db \
+  -e UPLOAD_DIR=/var/data/uploads \
   -e TRUST_PROXY=0 \
   -e RESEND_API_KEY=re_your_key \
   -e EMAIL_FROM='Ellipse <hello@your-domain>' \
   -e TURNSTILE_SECRET_KEY=your-secret-key \
   -e SENTRY_DSN=https://public@o0.ingest.sentry.io/0 \
-  -v ellipse-data:/data \
+  -v ellipse-data:/var/data \
   --restart unless-stopped \
   ellipse
 ```
@@ -120,9 +120,9 @@ them requires rebuilding the image. Server values (`TURNSTILE_SECRET_KEY`,
 the site key was not passed to the build, every form fails with
 `CAPTCHA_REQUIRED` by design.
 
-The image already sets `DATABASE_PATH=/data/ellipse.db` and
-`UPLOAD_DIR=/data/uploads`; the volume is the important part. Without
-`-v ellipse-data:/data`, the database is recreated on every container replace.
+The image already sets `DATABASE_PATH=/var/data/ellipse.db` and
+`UPLOAD_DIR=/var/data/uploads`; the volume is the important part. Without
+`-v ellipse-data:/var/data`, the database is recreated on every container replace.
 
 For a genuinely new installation, explicitly set
 `ALLOW_EMPTY_PRODUCTION_DATABASE=true` for the first schema bootstrap, verify
@@ -150,7 +150,7 @@ single Node process with a volume.
    `Dockerfile`. The first build may fail; production deliberately refuses to
    boot without `APP_ORIGIN` and a writable volume, so finish the next steps and
    redeploy.
-2. **Add a volume.** Service → **Data** → **Add Volume**, mount path `/data`.
+2. **Add a volume.** Service → **Data** → **Add Volume**, mount path `/var/data`.
    One volume is required: the SQLite file and uploads live there. Railway allows
    one volume per service and disallows replicas with a volume, which matches the
    single-writer SQLite design.
@@ -163,8 +163,8 @@ single Node process with a volume.
    | --- | --- |
    | `NODE_ENV` | `production` |
    | `APP_ORIGIN` | `https://<the exact Railway or custom domain>` |
-   | `DATABASE_PATH` | `/data/ellipse.db` |
-   | `UPLOAD_DIR` | `/data/uploads` |
+   | `DATABASE_PATH` | `/var/data/ellipse.db` |
+   | `UPLOAD_DIR` | `/var/data/uploads` |
    | `TRUST_PROXY` | `1` (Railway is exactly one proxy hop) |
    | `SEED_DEMO_DATA` | `false` |
    | `DEMO_MODE` | `false` |
@@ -252,18 +252,18 @@ it is a stateful server with SQLite on disk.)
 
 ### Persistent disk (required)
 
-Attach a persistent disk mounted at **`/data`** (Blueprint: `ellipse-data`).
+Attach a persistent disk mounted at **`/var/data`** (Blueprint: `ellipse-data`).
 Persistent disks require a paid instance type and a single instance —
 which matches the single-writer SQLite design; do not add replicas.
 
-- `DATABASE_PATH=/data/ellipse.db` — SQLite file; its `-wal`/`-shm`
+- `DATABASE_PATH=/var/data/ellipse.db` — SQLite file; its `-wal`/`-shm`
   siblings live beside it on the same disk, as WAL mode requires.
-- `UPLOAD_DIR=/data/uploads` — used only when Supabase Storage is not
+- `UPLOAD_DIR=/var/data/uploads` — used only when Supabase Storage is not
   configured; on the disk it persists across redeploys and restarts.
 - The entrypoint fixes volume ownership for the unprivileged `node` user
   on first boot. If readiness reports `writable: false`, check disk mount
   and ownership before anything else.
-- Container restarts, redeploys, and image rebuilds never delete `/data`.
+- Container restarts, redeploys, and image rebuilds never delete `/var/data`.
   Only an explicit destructive operation (guarded, see below) or deleting
   the disk itself removes data.
 
@@ -280,7 +280,7 @@ ones). Production validation refuses to boot on missing/mismatched
 | `RESEND_API_KEY`, `EMAIL_FROM` | **Required** | Transactional email; account verification and password reset depend on it. `EMAIL_FROM` must be on a Resend-verified domain. |
 | `NODE_ENV=production` | Set by image + Blueprint | The launcher enforces it regardless. |
 | `TRUST_PROXY=1` | Render | Exactly one platform proxy hop. |
-| `DATABASE_PATH`, `UPLOAD_DIR` | Set to `/data/...` | Already image defaults; listed in Blueprint for clarity. |
+| `DATABASE_PATH`, `UPLOAD_DIR` | Set to `/var/data/...` | Already image defaults; listed in Blueprint for clarity. |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_STORAGE_BUCKET` | Conditional | All three together, or none (local disk). Partial ⇒ boot refusal. Server-only secret. |
 | `TURNSTILE_SECRET_KEY` + `VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_ALLOWED_HOSTNAMES` | Conditional | Secret and site key together, plus frontend production hostname(s) only (e.g. `ellipse-io.vercel.app`); or leave both keys unset. Production rejects loopback hostnames. |
 | `ALLOW_EMPTY_PRODUCTION_DATABASE` | Normally `false` | Default refuses a missing or uninitialized database. Set `true` only for an intentional first-time schema bootstrap, then unset immediately. |
@@ -296,7 +296,7 @@ do not set `PORT` (Render injects it).
 
 ### First boot and verification
 
-1. Do not point the running service at `/data/ellipse.db` until the active
+1. Do not point the running service at `/var/data/ellipse.db` until the active
    database has a verified backup and a verified restore copy on the persistent
    disk. If production currently uses `/app/server/data/ellipse.db`, that
    location is ephemeral and can be lost when its container is replaced.
@@ -305,14 +305,14 @@ do not set `PORT` (Render injects it).
    only, explicitly set `ALLOW_EMPTY_PRODUCTION_DATABASE=true` for a controlled
    initial bootstrap, confirm the expected schema, then unset it and redeploy.
    Never use this escape hatch to recover from a missing production database.
-3. After the verified data copy is at `/data/ellipse.db`, configure
-   `DATABASE_PATH=/data/ellipse.db` and deploy. Startup may apply additive
+3. After the verified data copy is at `/var/data/ellipse.db`, configure
+   `DATABASE_PATH=/var/data/ellipse.db` and deploy. Startup may apply additive
    migrations to this restored database. Keep traffic/write access paused until
    the database path and health response are confirmed.
 4. Wait for the health check to pass, open `/signup`, create the first real
    account, and complete email verification.
 5. **Persistence check:** restart the service from the dashboard, sign in
-   again. If the same account and data come back, `/data` is truly
+   again. If the same account and data come back, `/var/data` is truly
    persistent; if not, the disk mount is wrong.
 6. If you add a custom frontend domain afterward, update `APP_ORIGIN` to the exact
    new origin, add that hostname to `TURNSTILE_ALLOWED_HOSTNAMES`, and
@@ -324,7 +324,7 @@ do not set `PORT` (Render injects it).
 
 - **Code rollback:** Render dashboard → service → **Events/Deploys** →
   roll back to the previous deploy. This swaps the container image only;
-  the `/data` disk is untouched, so application data survives a rollback.
+  the `/var/data` disk is untouched, so application data survives a rollback.
 - **Schema:** migrations are additive and run automatically at boot, so
   rolling back code across a migration is normally safe. There is no
   down-migration; if a future migration ever changed semantics, restore
@@ -339,7 +339,7 @@ do not set `PORT` (Render injects it).
 ### Other Docker hosts (non-Render)
 
 The same image works on Fly.io or a VM: build the `Dockerfile`, mount a
-persistent volume at `/data`, inject `PORT`, bind `0.0.0.0`, set
+persistent volume at `/var/data`, inject `PORT`, bind `0.0.0.0`, set
 `TRUST_PROXY=1` only behind exactly one proxy, and start via the image
 CMD (`scripts/start-prod.mjs`). If a volume is root-owned, give it to uid
 `1000` (the container's `node` user) or the entrypoint will fix ownership
@@ -368,7 +368,7 @@ on boot when started as root.
 
 ## Backups (independent of the persistent disk)
 
-A backup that only exists on `/data` does not survive disk loss, so backups
+A backup that only exists on `/var/data` does not survive disk loss, so backups
 must be copied **off the Render disk** to independent storage (for example a
 private Supabase Storage bucket, your own machine, or object storage),
 with retention you control. Back up at least daily once real users exist,
@@ -383,25 +383,25 @@ application writes first):
 
 ```bash
 # Source/destination must be absolute; destination must not already exist.
-node scripts/backup-sqlite.mjs /data/ellipse.db /data/ellipse-verified.db
+node scripts/backup-sqlite.mjs /var/data/ellipse.db /var/data/ellipse-verified.db
 ```
 
 The destination directory must already exist. Copy the verified result to
 independent storage and verify that off-disk copy before relying on it. For the
 reported ephemeral database path, first verify the actual runtime path in the
-Render shell and whether `/data` is truly mounted, and keep `DATABASE_PATH`
-unchanged. Do not deploy a new image or attach/change the disk before extracting
-and verifying the current database: this utility is only available after the
-image containing it is deployed. Use an already-available, vetted SQLite
-backup method from the active container to create and export the first
+Render shell and whether the current persistent disk is truly mounted, and
+keep `DATABASE_PATH` unchanged. Do not deploy a new image or attach/change the
+disk before extracting and verifying the current database. This utility is only
+available after the image containing it is deployed. Use an already-available,
+vetted SQLite backup method from the active container to create and export the first
 consistent backup; verify it off-container before any deploy or disk change.
 Pause registration, login and all writes. After that first backup, use the
 utility from a container that has it with the source
-`/app/server/data/ellipse.db` and a new destination on the mounted `/data`
+`/app/server/data/ellipse.db` and a new destination on the mounted `/var/data`
 disk. Verify the destination and an off-disk copy before changing configuration.
 Then, during the maintenance window, create a second verified copy at the
-intended `/data/ellipse.db` path (which must not already exist), set
-`DATABASE_PATH=/data/ellipse.db`, deploy, and confirm the preserved user,
+intended `/var/data/ellipse.db` path (which must not already exist), set
+`DATABASE_PATH=/var/data/ellipse.db`, deploy, and confirm the preserved user,
 session, startup, funding and outbox records before reopening traffic. Never
 delete the original until the cutover and rollback window are complete.
 

@@ -45,6 +45,78 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 const REQUEST_TIMEOUT_MS = 20_000
 const CREDENTIAL_PATHS = new Set(['/auth/login', '/auth/register'])
 
+function uploadRequest<T>(
+  path: string,
+  body: FormData,
+  options: { signal?: AbortSignal; onProgress?: (fraction: number) => void },
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    let settled = false
+    const cleanup = () => options.signal?.removeEventListener('abort', abort)
+    const finish = (action: 'resolve' | 'reject', value: unknown) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (action === 'resolve') resolve(value as T)
+      else reject(value)
+    }
+    const abort = () => xhr.abort()
+
+    if (options.signal?.aborted) {
+      reject(new ApiError(0, 'REQUEST_ABORTED', 'Upload cancelled.'))
+      return
+    }
+
+    options.signal?.addEventListener('abort', abort, { once: true })
+    xhr.open('POST', `/api${path}`)
+    xhr.withCredentials = true
+    xhr.timeout = REQUEST_TIMEOUT_MS
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) options.onProgress?.(event.loaded / event.total)
+    })
+    xhr.addEventListener('load', () => {
+      const isJson = xhr.getResponseHeader('content-type')?.includes('application/json')
+      let payload: unknown = null
+      if (isJson) {
+        try {
+          payload = JSON.parse(xhr.responseText)
+        } catch {
+          payload = null
+        }
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const body = payload as ApiErrorBody | null
+        const error = new ApiError(
+          xhr.status,
+          body?.error?.code ?? 'REQUEST_FAILED',
+          body?.error?.message ?? 'Something went wrong. Please try again.',
+          body?.error?.details,
+        )
+        if (xhr.status >= 500) captureException(error)
+        if (xhr.status === 401) unauthorizedHandler?.()
+        finish('reject', error)
+        return
+      }
+      finish('resolve', payload)
+    })
+    xhr.addEventListener('error', () => {
+      finish('reject', new ApiError(0, 'NETWORK_ERROR', 'Could not upload the file. Check your connection.'))
+    })
+    xhr.addEventListener('timeout', () => {
+      finish(
+        'reject',
+        new ApiError(0, 'REQUEST_TIMEOUT', 'The request timed out. Check your connection and try again.'),
+      )
+    })
+    xhr.addEventListener('abort', () => {
+      finish('reject', new ApiError(0, 'REQUEST_ABORTED', 'Upload cancelled.'))
+    })
+    xhr.send(body)
+  })
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && !(init.body instanceof FormData)) {
@@ -211,12 +283,13 @@ export const api = {
 
   dashboard: () => request<DashboardData>('/dashboard'),
 
-  upload: (file: File) => {
+  upload: (
+    file: File,
+    options: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {},
+  ) => {
     const body = new FormData()
     body.append('file', file)
-    return request<{ file: UploadResult }>('/uploads', { method: 'POST', body }).then(
-      (result) => result.file,
-    )
+    return uploadRequest<{ file: UploadResult }>('/uploads', body, options).then((result) => result.file)
   },
 }
 

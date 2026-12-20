@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync } from 'node:fs'
+import { accessSync, chmodSync, constants, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { config } from './config.ts'
@@ -10,6 +10,10 @@ import { config } from './config.ts'
  */
 function openDatabase(): DatabaseSync {
   try {
+    const databaseDirectory = dirname(config.databasePath)
+    mkdirSync(databaseDirectory, { recursive: true, mode: 0o700 })
+    accessSync(databaseDirectory, constants.W_OK)
+
     if (config.isProduction && !config.allowEmptyProductionDatabase) {
       if (!existsSync(config.databasePath)) {
         throw new Error(
@@ -17,6 +21,7 @@ function openDatabase(): DatabaseSync {
         )
       }
 
+      accessSync(config.databasePath, constants.R_OK | constants.W_OK)
       const probe = new DatabaseSync(config.databasePath, { readOnly: true })
       try {
         const usersTable = probe
@@ -32,7 +37,6 @@ function openDatabase(): DatabaseSync {
       }
     }
 
-    mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 })
     const connection = new DatabaseSync(config.databasePath)
 
     // Password hashes, session ids, and WAL files must not be world-readable.

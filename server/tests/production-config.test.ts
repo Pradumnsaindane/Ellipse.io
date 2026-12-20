@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -92,6 +92,35 @@ test('production refuses an existing empty database without initializing it', ()
   assert.equal(existsSync(databasePath), true, 'existing database must not be deleted')
   rmSync(databasePath, { force: true })
 })
+test(
+  'production refuses an existing database file that is not writable',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ellipse-prodconfig-readonly-'))
+    const databasePath = join(directory, 'ellipse.db')
+    const database = new DatabaseSync(databasePath)
+    database.exec('CREATE TABLE users (id TEXT PRIMARY KEY)')
+    database.close()
+    chmodSync(databasePath, 0o400)
+
+    try {
+      const result = spawnSync(process.execPath, ['server/index.ts'], {
+        cwd: root,
+        env: prodEnv(VALID_EMAIL, databasePath),
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      assert.ifError(result.error)
+      assert.notEqual(result.status, 0)
+      assert.match(String(result.stderr), /Cannot open the SQLite database/)
+      assert.match(String(result.stderr), /EACCES|permission denied/)
+      assert.equal(existsSync(databasePath), true, 'existing database must not be deleted')
+    } finally {
+      chmodSync(databasePath, 0o600)
+      rmSync(directory, { recursive: true, force: true })
+    }
+  },
+)
 refuseCase(
   'localhost APP_ORIGIN',
   { ...VALID_EMAIL, APP_ORIGIN: 'http://localhost:5173' },
@@ -234,6 +263,99 @@ async function bootAndProbe(
     }
   })
 }
+
+test('production keeps an existing database intact across process restarts', async () => {
+  const databasePath = join(tmpdir(), `ellipse-prodconfig-existing-${randomUUID()}.db`)
+  const initialDatabase = new DatabaseSync(databasePath)
+  initialDatabase.exec(`
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      avatar_url TEXT,
+      bio TEXT,
+      role TEXT NOT NULL DEFAULT 'founder',
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO users (id, name, email, password_hash, created_at)
+    VALUES (
+      'preserved-user',
+      'Existing User',
+      'preserved@example.test',
+      'test-hash',
+      '2026-01-01T00:00:00.000Z'
+    );
+  `)
+  initialDatabase.close()
+
+  async function bootExistingDatabase(): Promise<void> {
+    const port = await freePort()
+    const child: ChildProcess = spawn(process.execPath, ['server/index.ts'], {
+      cwd: root,
+      env: prodEnv({ ...VALID_EMAIL, PORT: String(port) }, databasePath),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let output = ''
+    child.stdout?.on('data', (chunk) => (output += String(chunk)))
+    child.stderr?.on('data', (chunk) => (output += String(chunk)))
+
+    try {
+      const deadline = Date.now() + 15_000
+      let healthy = false
+      while (Date.now() < deadline && child.exitCode === null) {
+        try {
+          const response = await fetch(`http://127.0.0.1:${port}/api/health/live`)
+          if (response.ok) {
+            healthy = true
+            break
+          }
+        } catch {
+          // Server not listening yet.
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+      assert.equal(healthy, true, `server did not become healthy:\n${output.slice(-800)}`)
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM')
+        await Promise.race([
+          new Promise((resolve) => child.once('exit', resolve)),
+          new Promise((resolve) => setTimeout(resolve, 5_000)).then(() => child.kill('SIGKILL')),
+        ])
+      }
+    }
+  }
+
+  try {
+    await bootExistingDatabase()
+    await bootExistingDatabase()
+
+    const persistedDatabase = new DatabaseSync(databasePath, { readOnly: true })
+    try {
+      assert.equal(
+        persistedDatabase
+          .prepare('SELECT count(*) AS count FROM users WHERE id = ?')
+          .get('preserved-user')?.count,
+        1,
+      )
+      assert.equal(
+        persistedDatabase.prepare('SELECT count(*) AS count FROM schema_migrations').get()?.count,
+        4,
+      )
+      assert.equal(
+        Object.values(persistedDatabase.prepare('PRAGMA integrity_check').get() ?? {})[0],
+        'ok',
+      )
+    } finally {
+      persistedDatabase.close()
+    }
+  } finally {
+    for (const suffix of ['', '-wal', '-shm']) {
+      rmSync(`${databasePath}${suffix}`, { force: true })
+    }
+  }
+})
 
 await bootAndProbe(
   'all integrations configured (monitoring warn-only, public Turnstile hostname)',
