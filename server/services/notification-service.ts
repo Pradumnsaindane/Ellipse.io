@@ -24,34 +24,28 @@ export interface EmailMessage extends EmailContent {
  * In development (no RESEND_API_KEY) messages are logged and marked skipped.
  */
 export function queueEmail(message: EmailMessage): void {
-  try {
-    run(
-      `INSERT INTO notification_outbox
-        (id, to_email, subject, html, text_body, status, attempts, created_at)
-       VALUES (?, ?, ?, ?, ?, 'pending', 0, ?)`,
-      [
-        `eml_${randomUUID()}`,
-        message.to,
-        message.subject,
-        message.html,
-        message.text,
-        nowIso(),
-      ],
-    )
-    // Defer until after the current transaction commits; otherwise the
-    // provider could send an email for a write that later rolls back.
-    setImmediate(() => {
-      void flushOutbox().catch((error: unknown) => {
-        log('warn', 'email_flush_failed', {
-          error: error instanceof Error ? error.message : String(error),
-        })
+  run(
+    `INSERT INTO notification_outbox
+      (id, to_email, subject, html, text_body, status, attempts, created_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', 0, ?)`,
+    [
+      `eml_${randomUUID()}`,
+      message.to,
+      message.subject,
+      message.html,
+      message.text,
+      nowIso(),
+    ],
+  )
+  // Defer until after the current transaction commits; otherwise the
+  // provider could send an email for a write that later rolls back.
+  setImmediate(() => {
+    void flushOutbox().catch((error: unknown) => {
+      log('warn', 'email_flush_failed', {
+        error: error instanceof Error ? error.message : String(error),
       })
     })
-  } catch (error) {
-    log('error', 'email_queue_failed', {
-      error: error instanceof Error ? error.message : String(error),
-    })
-  }
+  })
 }
 
 /** Logs must not contain full recipient addresses or message bodies. */

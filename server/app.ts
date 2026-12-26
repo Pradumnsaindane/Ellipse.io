@@ -9,6 +9,7 @@ import { attachUser } from './auth.ts'
 import { config } from './config.ts'
 import { db, getOne, initDb } from './db.ts'
 import { corsPolicy, errorHandler, originGuard, requestContext } from './http.ts'
+import { HttpError } from './lib.ts'
 import { authRouter } from './routes/auth.ts'
 import { dashboardRouter } from './routes/dashboard.ts'
 import { startupsRouter } from './routes/startups.ts'
@@ -311,6 +312,21 @@ export function createApp(): express.Express {
   app.use('/api/dashboard', apiLimiter, dashboardRouter)
   app.use('/api/uploads', uploadLimiter, apiLimiter, uploadsRouter)
   app.use('/api/files', apiLimiter, filesRouter)
+
+  app.use('/uploads', (req, _res, next) => {
+    let path = req.path
+    try {
+      path = decodeURIComponent(path)
+    } catch {
+      next(new HttpError(400, 'INVALID_FILE_PATH', 'The requested file path is invalid.'))
+      return
+    }
+    if (path.toLowerCase().endsWith('.pdf') && !req.user) {
+      next(new HttpError(401, 'UNAUTHORIZED', 'Please sign in to view this file.'))
+      return
+    }
+    next()
+  })
 
   app.use(
     '/uploads',

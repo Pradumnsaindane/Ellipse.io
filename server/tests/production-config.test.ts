@@ -76,9 +76,11 @@ refuseCase(
   /refusing to create an empty database/,
 )
 test('production refuses an existing empty database without initializing it', () => {
-  const databasePath = join(tmpdir(), `ellipse-prodconfig-empty-${randomUUID()}.db`)
+  const databasePath = join(root, `.ellipse-prodconfig-empty-${randomUUID()}.db`)
   const emptyDatabase = new DatabaseSync(databasePath)
+  emptyDatabase.exec('CREATE TABLE fixture_marker (id INTEGER PRIMARY KEY)')
   emptyDatabase.close()
+  assert.equal(existsSync(databasePath), true, 'fixture must create a real SQLite database file')
 
   const result = spawnSync(process.execPath, ['server/index.ts'], {
     cwd: root,
