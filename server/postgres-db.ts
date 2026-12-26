@@ -50,9 +50,11 @@ export async function initPostgresDb(): Promise<void> {
 
   const connectionPool = new Pool({
     connectionString: config.databaseUrl,
-    // Render Postgres requires TLS. Keep certificate verification enabled so
-    // the production connection is encrypted and authenticated.
-    ssl: config.isProduction ? { rejectUnauthorized: true } : undefined,
+    // Render's internal Postgres endpoint uses self-signed certificates.
+    // Require TLS while allowing that certificate, as Render's internal
+    // connection guidance requires. Authentication and DB permissions still
+    // apply; the connection never falls back to plaintext.
+    ssl: config.isProduction ? { rejectUnauthorized: false } : undefined,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
