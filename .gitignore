@@ -32,3 +32,4 @@ reference/
 *.db
 *.db-shm
 *.db-wal
+.env.postgres.local

@@ -189,8 +189,8 @@ export interface StartupListResult {
   stages: readonly string[]
 }
 
-function startupWithOwner(id: string): StartupWithOwner {
-  const row = getOne<StartupWithOwner>(
+async function startupWithOwner(id: string): Promise<StartupWithOwner> {
+  const row = await getOne<StartupWithOwner>(
     `SELECT s.*, u.name AS owner_name, u.avatar_url AS owner_avatar,
             u.bio AS owner_bio, u.role AS owner_role
      FROM startups s JOIN users u ON u.id = s.owner_id
@@ -201,8 +201,8 @@ function startupWithOwner(id: string): StartupWithOwner {
   return row
 }
 
-function ownerRow(slug: string): StartupWithOwner {
-  const row = getOne<StartupWithOwner>(
+async function ownerRow(slug: string): Promise<StartupWithOwner> {
+  const row = await getOne<StartupWithOwner>(
     `SELECT s.*, u.name AS owner_name, u.avatar_url AS owner_avatar,
             u.bio AS owner_bio, u.role AS owner_role
      FROM startups s JOIN users u ON u.id = s.owner_id
@@ -213,25 +213,25 @@ function ownerRow(slug: string): StartupWithOwner {
   return row
 }
 
-function uniqueSlug(name: string): string {
+async function uniqueSlug(name: string): Promise<string> {
   const base = slugify(name)
   let candidate = base
   let counter = 2
-  while (getOne<{ id: string }>('SELECT id FROM startups WHERE slug = ?', [candidate])) {
+  while (await getOne<{ id: string }>('SELECT id FROM startups WHERE slug = ?', [candidate])) {
     candidate = `${base}-${counter}`
     counter += 1
   }
   return candidate
 }
 
-function requireStartup(id: string): StartupRow {
-  const row = getOne<StartupRow>('SELECT * FROM startups WHERE id = ?', [id])
+async function requireStartup(id: string): Promise<StartupRow> {
+  const row = await getOne<StartupRow>('SELECT * FROM startups WHERE id = ?', [id])
   if (!row) throw new HttpError(404, 'STARTUP_NOT_FOUND', 'Startup not found.')
   return row
 }
 
-function requirePublishedStartup(id: string): StartupRow {
-  const row = requireStartup(id)
+async function requirePublishedStartup(id: string): Promise<StartupRow> {
+  const row = await requireStartup(id)
   if (row.status !== 'published') {
     throw new HttpError(404, 'STARTUP_NOT_FOUND', 'Startup not found.')
   }
@@ -239,7 +239,7 @@ function requirePublishedStartup(id: string): StartupRow {
 }
 
 /** Powers the Explore page feed, filters, sorting and pagination. */
-export function listStartups(query: ListQuery): StartupListResult {
+export async function listStartups(query: ListQuery): Promise<StartupListResult> {
   const where: string[] = ["s.status = 'published'"]
   const params: Array<string | number> = []
 
@@ -268,14 +268,14 @@ export function listStartups(query: ListQuery): StartupListResult {
           ? 's.funding_goal_cents DESC'
           : 's.created_at DESC'
 
-  const totalRow = getOne<{ total: number }>(
+  const totalRow = await getOne<{ total: number }>(
     `SELECT COUNT(*) AS total FROM startups s WHERE ${whereSql}`,
     params,
   )
   const total = Number(totalRow?.total ?? 0)
   const offset = (query.page - 1) * query.limit
 
-  const rows = getAll<StartupWithOwner>(
+  const rows = await getAll<StartupWithOwner>(
     `SELECT s.*, u.name AS owner_name, u.avatar_url AS owner_avatar,
             u.bio AS owner_bio, u.role AS owner_role
      FROM startups s JOIN users u ON u.id = s.owner_id
@@ -297,8 +297,8 @@ export function listStartups(query: ListQuery): StartupListResult {
 }
 
 /** Powers the featured strip and any future recommendation surface. */
-export function featuredStartups(): StartupSummary[] {
-  const rows = getAll<StartupWithOwner>(
+export async function featuredStartups(): Promise<StartupSummary[]> {
+  const rows = await getAll<StartupWithOwner>(
     `SELECT s.*, u.name AS owner_name, u.avatar_url AS owner_avatar,
             u.bio AS owner_bio, u.role AS owner_role
      FROM startups s JOIN users u ON u.id = s.owner_id
@@ -310,27 +310,27 @@ export function featuredStartups(): StartupSummary[] {
 }
 
 /** Powers the public startup profile and the owner's edit screen. */
-export function getStartupBySlug(
+export async function getStartupBySlug(
   slug: string,
   viewerId?: string,
-): { startup: StartupDetail; isOwner: boolean } {
-  const row = ownerRow(slug)
+): Promise<{ startup: StartupDetail; isOwner: boolean }> {
+  const row = await ownerRow(slug)
   const isOwner = viewerId === row.owner_id
   if (row.status !== 'published' && !isOwner) {
     throw new HttpError(404, 'STARTUP_NOT_FOUND', 'Startup not found.')
   }
 
   const investorCount = Number(
-    getOne<{ total: number }>('SELECT COUNT(*) AS total FROM funding WHERE startup_id = ?', [
+    (await getOne<{ total: number }>('SELECT COUNT(*) AS total FROM funding WHERE startup_id = ?', [
       row.id,
-    ])?.total ?? 0,
+    ]))?.total ?? 0,
   )
   const helpCount = Number(
-    getOne<{ total: number }>('SELECT COUNT(*) AS total FROM help_requests WHERE startup_id = ?', [
+    (await getOne<{ total: number }>('SELECT COUNT(*) AS total FROM help_requests WHERE startup_id = ?', [
       row.id,
-    ])?.total ?? 0,
+    ]))?.total ?? 0,
   )
-  const recentInvestors = getAll<{
+  const recentInvestors = await getAll<{
     id: string
     amount_cents: number
     message: string | null
@@ -354,10 +354,10 @@ export function getStartupBySlug(
 }
 
 /** Powers the Publish page create flow. */
-export function createStartup(ownerId: string, data: StartupInput): StartupSummary {
+export async function createStartup(ownerId: string, data: StartupInput): Promise<StartupSummary> {
   const id = `stp_${randomUUID()}`
   const now = nowIso()
-  run(
+  await run(
     `INSERT INTO startups (
       id, owner_id, name, slug, tagline, description, category, stage,
       location, website, logo_url, cover_url, pitch_deck_url, founded_year, team_size,
@@ -368,7 +368,7 @@ export function createStartup(ownerId: string, data: StartupInput): StartupSumma
       id,
       ownerId,
       data.name,
-      uniqueSlug(data.name),
+      await uniqueSlug(data.name),
       data.tagline,
       data.description,
       data.category,
@@ -392,12 +392,12 @@ export function createStartup(ownerId: string, data: StartupInput): StartupSumma
       now,
     ],
   )
-  return toStartupSummary(startupWithOwner(id))
+  return toStartupSummary(await startupWithOwner(id))
 }
 
 /** Powers the Edit startup page and draft/published state transitions. */
-export function updateStartup(id: string, ownerId: string, data: StartupUpdate): StartupSummary {
-  const existing = requireStartup(id)
+export async function updateStartup(id: string, ownerId: string, data: StartupUpdate): Promise<StartupSummary> {
+  const existing = await requireStartup(id)
   if (existing.owner_id !== ownerId) {
     throw new HttpError(403, 'FORBIDDEN', 'You do not own this startup.')
   }
@@ -435,35 +435,35 @@ export function updateStartup(id: string, ownerId: string, data: StartupUpdate):
   }
 
   const sets = columns.map(([column]) => `${column} = ?`).join(', ')
-  run(`UPDATE startups SET ${sets}, updated_at = ? WHERE id = ?`, [
+  await run(`UPDATE startups SET ${sets}, updated_at = ? WHERE id = ?`, [
     ...columns.map(([, value]) => value),
     nowIso(),
     existing.id,
   ])
-  return toStartupSummary(startupWithOwner(existing.id))
+  return toStartupSummary(await startupWithOwner(existing.id))
 }
 
 /** Removes a startup and cascades its funding/help history. */
-export function deleteStartup(id: string, ownerId: string): void {
-  const existing = requireStartup(id)
+export async function deleteStartup(id: string, ownerId: string): Promise<void> {
+  const existing = await requireStartup(id)
   if (existing.owner_id !== ownerId) {
     throw new HttpError(403, 'FORBIDDEN', 'You do not own this startup.')
   }
-  run('DELETE FROM startups WHERE id = ?', [existing.id])
+  await run('DELETE FROM startups WHERE id = ?', [existing.id])
 }
 
 /** Records a funding commitment and updates the startup total atomically. */
-export function recordFunding(
+export async function recordFunding(
   startupId: string,
   investorId: string,
   data: FundInput,
-): {
+): Promise<{
   pledge: { id: string; amount: number; createdAt: string }
   funded: number
   fundingGoal: number
   progress: number
-} {
-  const startup = requirePublishedStartup(startupId)
+}> {
+  const startup = await requirePublishedStartup(startupId)
   if (startup.owner_id === investorId) {
     throw new HttpError(400, 'OWN_STARTUP', 'You cannot invest in your own startup.')
   }
@@ -472,21 +472,21 @@ export function recordFunding(
   const pledgeId = `fnd_${randomUUID()}`
   const now = nowIso()
 
-  transaction(() => {
-    run(
+  await transaction(async () => {
+    await run(
       `INSERT INTO funding (id, startup_id, investor_id, amount_cents, message, status, created_at)
        VALUES (?, ?, ?, ?, ?, 'committed', ?)`,
       [pledgeId, startup.id, investorId, amountCents, data.message || null, now],
     )
-    run('UPDATE startups SET funded_cents = funded_cents + ?, updated_at = ? WHERE id = ?', [
+    await run('UPDATE startups SET funded_cents = funded_cents + ?, updated_at = ? WHERE id = ?', [
       amountCents,
       now,
       startup.id,
     ])
   })
 
-  const updated = requireStartup(startup.id)
-  notifyFunding(startup.id, investorId, amountCents, data.message || null)
+  const updated = await requireStartup(startup.id)
+  await notifyFunding(startup.id, investorId, amountCents, data.message || null)
   return {
     pledge: { id: pledgeId, amount: amountCents / 100, createdAt: now },
     funded: updated.funded_cents / 100,
@@ -496,16 +496,16 @@ export function recordFunding(
 }
 
 /** Stores a structured offer of help for the founder's dashboard inbox. */
-export function requestHelp(startupId: string, requesterId: string, data: HelpInput) {
-  const startup = requirePublishedStartup(startupId)
+export async function requestHelp(startupId: string, requesterId: string, data: HelpInput) {
+  const startup = await requirePublishedStartup(startupId)
   const id = `hlp_${randomUUID()}`
   const now = nowIso()
-  run(
+  await run(
     `INSERT INTO help_requests (id, startup_id, requester_id, kind, message, contact_email, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
     [id, startupId, requesterId, data.kind, data.message, data.contactEmail, now],
   )
-  notifyHelp(startup.id, requesterId, data.kind, data.message, data.contactEmail)
+  await notifyHelp(startup.id, requesterId, data.kind, data.message, data.contactEmail)
   return { id, kind: data.kind, status: 'open', createdAt: now }
 }
 
@@ -516,7 +516,7 @@ interface NotificationTarget {
   currency: string
 }
 
-function notificationTarget(startupId: string): NotificationTarget | undefined {
+async function notificationTarget(startupId: string): Promise<NotificationTarget | undefined> {
   return getOne<NotificationTarget>(
     `SELECT s.name AS startup_name, u.name AS owner_name, u.email AS owner_email, s.currency
      FROM startups s JOIN users u ON u.id = s.owner_id
@@ -525,17 +525,17 @@ function notificationTarget(startupId: string): NotificationTarget | undefined {
   )
 }
 
-export function notifyFunding(
+export async function notifyFunding(
   startupId: string,
   investorId: string,
   amountCents: number,
   message: string | null,
-): void {
+): Promise<void> {
   try {
-    const target = notificationTarget(startupId)
-    const investor = getOne<{ name: string }>('SELECT name FROM users WHERE id = ?', [investorId])
+    const target = await notificationTarget(startupId)
+    const investor = await getOne<{ name: string }>('SELECT name FROM users WHERE id = ?', [investorId])
     if (!target || !investor) return
-    queueEmail({
+    await queueEmail({
       to: target.owner_email,
       ...fundingReceivedEmail({
         founderName: target.owner_name,
@@ -555,18 +555,18 @@ export function notifyFunding(
   }
 }
 
-function notifyHelp(
+async function notifyHelp(
   startupId: string,
   requesterId: string,
   kind: string,
   message: string,
   contactEmail: string,
-): void {
+): Promise<void> {
   try {
-    const target = notificationTarget(startupId)
-    const requester = getOne<{ name: string }>('SELECT name FROM users WHERE id = ?', [requesterId])
+    const target = await notificationTarget(startupId)
+    const requester = await getOne<{ name: string }>('SELECT name FROM users WHERE id = ?', [requesterId])
     if (!target || !requester) return
-    queueEmail({
+    await queueEmail({
       to: target.owner_email,
       ...helpRequestEmail({
         founderName: target.owner_name,

@@ -43,8 +43,8 @@ type HelpWithNames = HelpRow & {
 }
 
 /** Aggregates every widget on the Dashboard page in one authenticated read. */
-export function getDashboard(userId: string): DashboardData {
-  const startupRows = getAll<StartupWithCounts>(
+export async function getDashboard(userId: string): Promise<DashboardData> {
+  const startupRows = await getAll<StartupWithCounts>(
     `SELECT s.*, u.name AS owner_name, u.avatar_url AS owner_avatar,
             u.bio AS owner_bio, u.role AS owner_role,
             (SELECT COUNT(*) FROM funding f WHERE f.startup_id = s.id) AS investor_count,
@@ -61,7 +61,7 @@ export function getDashboard(userId: string): DashboardData {
     helpCount: Number(row.help_count),
   }))
 
-  const receivedFundingRows = getAll<FundingWithNames>(
+  const receivedFundingRows = await getAll<FundingWithNames>(
     `SELECT f.*, s.name AS startup_name, s.slug AS startup_slug, u.name AS investor_name
      FROM funding f
      JOIN startups s ON s.id = f.startup_id
@@ -72,7 +72,7 @@ export function getDashboard(userId: string): DashboardData {
     [userId],
   )
 
-  const helpRows = getAll<HelpWithNames>(
+  const helpRows = await getAll<HelpWithNames>(
     `SELECT h.*, s.name AS startup_name, s.slug AS startup_slug,
             u.name AS requester_name, u.email AS requester_email
      FROM help_requests h
@@ -84,7 +84,7 @@ export function getDashboard(userId: string): DashboardData {
     [userId],
   )
 
-  const investmentRows = getAll<FundingWithNames>(
+  const investmentRows = await getAll<FundingWithNames>(
     `SELECT f.*, s.name AS startup_name, s.slug AS startup_slug, u.name AS investor_name
      FROM funding f
      JOIN startups s ON s.id = f.startup_id
@@ -95,7 +95,7 @@ export function getDashboard(userId: string): DashboardData {
     [userId],
   )
 
-  const statsRow = getOne<{
+  const statsRow = await getOne<{
     total_raised: number | null
     total_backers: number | null
     active_startups: number | null

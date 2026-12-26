@@ -38,7 +38,6 @@ export function AwardsSection() {
         <p className="text-center text-[13px] text-muted sm:text-sm">
           Trusted by over 2,000 of the world&rsquo;s leading companies
         </p>
-
         <div className="flex flex-wrap items-center justify-center gap-3">
           {ratings.map((rating) => (
             <div

@@ -20,9 +20,9 @@ export interface AuditEvent {
  * Append-only security/business trail. Auditing must never break the request
  * it describes, so failures are logged and swallowed.
  */
-export function recordAudit(event: AuditEvent): void {
+export async function recordAudit(event: AuditEvent): Promise<void> {
   try {
-    run(
+    await run(
       `INSERT INTO audit_events
         (id, actor_id, action, entity_type, entity_id, metadata, ip, user_agent, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

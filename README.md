@@ -32,11 +32,11 @@ All seeded accounts use the password **`Password123!`**.
 
 | Email | Founder | Startup |
 | --- | --- | --- |
-| `maya@ellipse.dev` | Maya Chen | Nimbus Labs |
-| `arjun@ellipse.dev` | Arjun Patel | Verdant Grid |
-| `lena@ellipse.dev` | Lena Ortiz | PulseCare |
-| `sam@ellipse.dev` | Sam Rivera | Orbit Robotics |
-| `noor@ellipse.dev` | Noor Haddad | Craftly |
+| `jay@ellipse.dev` | jay saindane | Ellipse |
+| `[EMAIL_ADDRESS]` | pradumn saindane |  Ellipse.io|
+| `[EMAIL_ADDRESS]` | Lena Ortiz | PulseCare |
+| `[EMAIL_ADDRESS]` | Sam Rivera | Orbit Robotics |
+| `[EMAIL_ADDRESS]` | Noor Haddad | Craftly |
 
 Seeded accounts are marked email-verified so every flow works immediately. The
 login page shows a one-click prefill only in local development; production
@@ -49,7 +49,7 @@ must confirm their email before publishing, funding, or requesting help.
 This is the production behavior and the recommended setting.
 
 For local demos, set `DEMO_MODE=true`. Every visitor is then automatically
-signed in as **Maya Chen**, so `/dashboard`, `/publish`, funding, and help
+signed in as **Pradumn Saindane**, so `/dashboard`, `/publish`, funding, and help
 requests work without a login. `/login` and `/signup` redirect to the dashboard,
 and the header shows a “Demo account” label instead of sign-out. With demo mode
 on and an empty database, demo data is seeded automatically.
@@ -99,7 +99,7 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `TRUST_PROXY` | `0` | Hop count; set `1` behind exactly one trusted proxy |
 | `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Production refuses `true` |
 | `DEMO_MODE` | `false` | Local-only auto sign-in as the demo founder; refused in production |
-| `DEMO_USER_EMAIL` | `maya@ellipse.dev` | Account used by demo mode |
+| `DEMO_USER_EMAIL` | `jay@ellipse.dev` | Account used by demo mode |
 | `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
 | `SUPABASE_URL` / `SUPABASE_SECRET_KEY` / `SUPABASE_STORAGE_BUCKET` | — | Switches uploads from local disk to Supabase Storage (private bucket) |
 | `PAYMENTS_PROVIDER` | `manual` | `stripe` enables hosted Checkout, settled by signed webhooks |

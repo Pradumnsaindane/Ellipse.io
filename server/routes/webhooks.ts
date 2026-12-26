@@ -30,7 +30,7 @@ webhooksRouter.post('/stripe', (req, res, next) => {
     }
 
     const event = verifyStripeWebhook(rawBody, signature)
-    const result = processStripeEvent(event)
+    const result = await processStripeEvent(event)
     log('info', 'stripe_webhook_processed', {
       eventId: event.id,
       type: event.type,

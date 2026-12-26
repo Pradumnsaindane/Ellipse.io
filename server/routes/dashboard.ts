@@ -9,6 +9,6 @@ dashboardRouter.use((_req, res, next) => {
   next()
 })
 
-dashboardRouter.get('/', requireAuth, (req, res) => {
-  res.json(getDashboard(authUser(req).id))
+dashboardRouter.get('/', requireAuth, async (req, res) => {
+  res.json(await getDashboard(authUser(req).id))
 })

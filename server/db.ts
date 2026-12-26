@@ -1,7 +1,10 @@
 import { accessSync, chmodSync, constants, existsSync, mkdirSync } from 'node:fs'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { config } from './config.ts'
+import { toPostgresSql } from './sql.ts'
+import { initPostgresDb, pgAfterCommit, pgGetAll, pgGetOne, pgRun, pgTransaction } from './postgres-db.ts'
 
 /**
  * Opens SQLite with an actionable failure message. A missing writable disk is
@@ -67,7 +70,9 @@ function openDatabase(): DatabaseSync {
   }
 }
 
-export const db = openDatabase()
+// The synchronous handle remains available for SQLite backup tooling and the
+// existing SQLite tests. Application code uses the async functions below.
+export const db = config.databaseDriver === 'sqlite' ? openDatabase() : undefined as unknown as DatabaseSync
 
 /**
  * Migrations are additive and recorded so a database created before the
@@ -260,7 +265,10 @@ const migrations: ReadonlyArray<{ id: string; sql: string }> = [
   },
 ]
 
-export function initDb(): void {
+export function initDb(): void | Promise<void> {
+  if (config.databaseDriver === 'postgres') {
+    return initPostgresDb()
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       id TEXT PRIMARY KEY,
@@ -269,66 +277,115 @@ export function initDb(): void {
   `)
 
   const applied = new Set(
-    getAll<{ id: string }>('SELECT id FROM schema_migrations').map((row) => row.id),
+    db.prepare('SELECT id FROM schema_migrations').all().map((row) => (row as { id: string }).id),
   )
 
   for (const migration of migrations) {
     if (applied.has(migration.id)) continue
-    transaction(() => {
+    transactionSync(() => {
       db.exec(migration.sql)
-      run('INSERT OR IGNORE INTO schema_migrations (id, applied_at) VALUES (?, ?)', [
+      db.prepare('INSERT OR IGNORE INTO schema_migrations (id, applied_at) VALUES (?, ?)').run(
         migration.id,
         nowIso(),
-      ])
+      )
     })
   }
 }
 
-export function getSchemaVersion(): string {
-  return getOne<{ id: string }>('SELECT id FROM schema_migrations ORDER BY id DESC LIMIT 1')?.id ?? 'none'
+export async function getSchemaVersion(): Promise<string> {
+  return (await getOne<{ id: string }>('SELECT id FROM schema_migrations ORDER BY id DESC LIMIT 1'))?.id ?? 'none'
 }
 
 export type SqlValue = string | number | bigint | null | Uint8Array
 
-export function getOne<T>(sql: string, params: SqlValue[] = []): T | undefined {
-  return db.prepare(sql).get(...params) as T | undefined
+type SqliteTransactionContext = {
+  savepointCounter: number
+  afterCommit: Array<() => void>
+}
+const sqliteContext = new AsyncLocalStorage<SqliteTransactionContext>()
+let sqliteQueue: Promise<void> = Promise.resolve()
+
+async function withSqliteLock<T>(work: () => T | Promise<T>): Promise<T> {
+  const previous = sqliteQueue
+  let release!: () => void
+  sqliteQueue = new Promise<void>((resolve) => { release = resolve })
+  await previous
+  try { return await work() } finally { release() }
 }
 
-export function getAll<T>(sql: string, params: SqlValue[] = []): T[] {
-  return db.prepare(sql).all(...params) as T[]
+export async function getOne<T>(sql: string, params: SqlValue[] = []): Promise<T | undefined> {
+  if (config.databaseDriver === 'postgres') return pgGetOne<T & import('pg').QueryResultRow>(toPostgresSql(sql), params as never[]) as Promise<T | undefined>
+  const query = () => db.prepare(sql).get(...params) as T | undefined
+  return sqliteContext.getStore() ? query() : withSqliteLock(query)
 }
 
-export function run(sql: string, params: SqlValue[] = []) {
-  return db.prepare(sql).run(...params)
+export async function getAll<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
+  if (config.databaseDriver === 'postgres') return pgGetAll<T & import('pg').QueryResultRow>(toPostgresSql(sql), params as never[]) as Promise<T[]>
+  const query = () => db.prepare(sql).all(...params) as T[]
+  return sqliteContext.getStore() ? query() : withSqliteLock(query)
 }
 
+export async function run(sql: string, params: SqlValue[] = []): Promise<{ changes: number }> {
+  if (config.databaseDriver === 'postgres') return pgRun(toPostgresSql(sql), params as never[])
+  const query = () => {
+    const result = db.prepare(sql).run(...params)
+    return { changes: Number(result.changes) }
+  }
+  return sqliteContext.getStore() ? query() : withSqliteLock(query)
+}
+
+/** Convert positional SQLite placeholders at the boundary, preserving quoted literals. */
 /**
  * Runs work atomically. Nested calls use savepoints instead of failing on
  * `BEGIN`, so a service that is already transactional (funding) can be called
  * from a larger transaction (idempotency) without changing its contract.
  */
-let transactionDepth = 0
-
-export function transaction<T>(fn: () => T): T {
-  if (transactionDepth > 0) {
-    const savepoint = `sp_${transactionDepth}`
-    transactionDepth += 1
+export async function transaction<T>(fn: () => T | Promise<T>): Promise<T> {
+  if (config.databaseDriver === 'postgres') return pgTransaction(async () => await fn())
+  const existingContext = sqliteContext.getStore()
+  if (existingContext) {
+    const savepoint = `ellipse_sqlite_sp_${++existingContext.savepointCounter}`
+    const callbackCount = existingContext.afterCommit.length
     db.exec(`SAVEPOINT ${savepoint}`)
     try {
-      const result = fn()
+      const result = await fn()
       db.exec(`RELEASE ${savepoint}`)
       return result
     } catch (error) {
+      existingContext.afterCommit.length = callbackCount
       db.exec(`ROLLBACK TO ${savepoint}`)
       db.exec(`RELEASE ${savepoint}`)
       throw error
-    } finally {
-      transactionDepth -= 1
     }
   }
 
+  return withSqliteLock(async () => {
+    db.exec('BEGIN IMMEDIATE')
+    const context: SqliteTransactionContext = { savepointCounter: 0, afterCommit: [] }
+    try {
+      const result = await sqliteContext.run(context, fn)
+      db.exec('COMMIT')
+      for (const callback of context.afterCommit) setImmediate(callback)
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  })
+}
+
+export function afterCommit(callback: () => void): void {
+  if (config.databaseDriver === 'postgres') {
+    pgAfterCommit(callback)
+    return
+  }
+  const context = sqliteContext.getStore()
+  if (context) context.afterCommit.push(callback)
+  else setImmediate(callback)
+}
+
+function transactionSync<T>(fn: () => T): T {
   db.exec('BEGIN IMMEDIATE')
-  transactionDepth += 1
   try {
     const result = fn()
     db.exec('COMMIT')
@@ -336,8 +393,6 @@ export function transaction<T>(fn: () => T): T {
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
-  } finally {
-    transactionDepth -= 1
   }
 }
 

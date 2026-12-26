@@ -86,12 +86,12 @@ uploadsRouter.post(
     consumeUploadBudget(authUser(req).id, file.size)
     const filename = uploadFilename(file.mimetype, file.originalname)
     const stored = await storeUpload(file.buffer, filename, file.mimetype)
-    run(
+    await run(
       'INSERT INTO uploads (id, owner_id, storage_key, storage, created_at) VALUES (?, ?, ?, ?, ?)',
       [filename, authUser(req).id, stored.url, stored.storage, nowIso()],
     )
 
-    recordAudit({
+    await recordAudit({
       actorId: authUser(req).id,
       action: 'upload.created',
       entityType: 'upload',
@@ -124,7 +124,7 @@ uploadsRouter.delete(
     const filename = Array.isArray(req.params.filename)
       ? (req.params.filename[0] ?? '')
       : req.params.filename
-    const row = getOne<{ owner_id: string; storage_key: string }>(
+    const row = await getOne<{ owner_id: string; storage_key: string }>(
       'SELECT owner_id, storage_key FROM uploads WHERE id = ?',
       [filename],
     )
@@ -135,8 +135,8 @@ uploadsRouter.delete(
       throw new HttpError(403, 'FORBIDDEN', 'You do not own this upload.')
     }
     await deleteUpload(row.storage_key)
-    run('DELETE FROM uploads WHERE id = ?', [filename])
-    recordAudit({
+    await run('DELETE FROM uploads WHERE id = ?', [filename])
+    await recordAudit({
       actorId: user.id,
       action: 'upload.deleted',
       entityType: 'upload',

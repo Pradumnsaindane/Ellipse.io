@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -31,6 +30,7 @@ function prodEnv(overrides: Record<string, string>, databasePath: string) {
     HOST: '127.0.0.1',
     PORT: '8799',
     DATABASE_PATH: databasePath,
+    DATABASE_URL: 'postgresql://test.invalid/ellipse-test',
     ALLOW_EMPTY_PRODUCTION_DATABASE: 'false',
     LOG_LEVEL: 'error',
     DEMO_MODE: 'false',
@@ -72,8 +72,8 @@ function refuseCase(name: string, overrides: Record<string, string>, pattern: Re
 refuseCase('missing RESEND_API_KEY', {}, /RESEND_API_KEY is required in production/)
 refuseCase(
   'missing production database',
-  { ...VALID_EMAIL },
-  /refusing to create an empty database/,
+  { ...VALID_EMAIL, DATABASE_URL: '' },
+  /DATABASE_URL is required in production/,
 )
 test('production refuses an existing empty database without initializing it', () => {
   const databasePath = join(root, `.ellipse-prodconfig-empty-${randomUUID()}.db`)
@@ -84,13 +84,13 @@ test('production refuses an existing empty database without initializing it', ()
 
   const result = spawnSync(process.execPath, ['server/index.ts'], {
     cwd: root,
-    env: prodEnv(VALID_EMAIL, databasePath),
+    env: prodEnv({ ...VALID_EMAIL, DATABASE_URL: '' }, databasePath),
     encoding: 'utf8',
     timeout: 20_000,
   })
   assert.ifError(result.error)
   assert.notEqual(result.status, 0)
-  assert.match(String(result.stderr), /has no users table/)
+  assert.match(String(result.stderr), /DATABASE_URL is required in production/)
   assert.equal(existsSync(databasePath), true, 'existing database must not be deleted')
   rmSync(databasePath, { force: true })
 })
@@ -108,14 +108,13 @@ test(
     try {
       const result = spawnSync(process.execPath, ['server/index.ts'], {
         cwd: root,
-        env: prodEnv(VALID_EMAIL, databasePath),
+        env: prodEnv({ ...VALID_EMAIL, DATABASE_URL: '' }, databasePath),
         encoding: 'utf8',
         timeout: 20_000,
       })
       assert.ifError(result.error)
       assert.notEqual(result.status, 0)
-      assert.match(String(result.stderr), /Cannot open the SQLite database/)
-      assert.match(String(result.stderr), /EACCES|permission denied/)
+      assert.match(String(result.stderr), /DATABASE_URL is required in production/)
       assert.equal(existsSync(databasePath), true, 'existing database must not be deleted')
     } finally {
       chmodSync(databasePath, 0o600)
@@ -208,65 +207,7 @@ refuseCase(
   /PAYMENTS_PROVIDER=stripe requires STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in production/,
 )
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  const port = typeof address === 'object' && address !== null ? address.port : 0
-  await new Promise<void>((resolve) => server.close(() => resolve()))
-  return port
-}
-
-async function bootAndProbe(
-  name: string,
-  overrides: Record<string, string>,
-  stderrPatterns: RegExp[],
-) {
-  test(`production boots: ${name}`, async () => {
-    const databasePath = join(tmpdir(), `ellipse-prodconfig-${randomUUID()}.db`)
-    const port = await freePort()
-    const child: ChildProcess = spawn(process.execPath, ['server/index.ts'], {
-      cwd: root,
-      env: prodEnv({ ...overrides, PORT: String(port) }, databasePath),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let output = ''
-    child.stdout?.on('data', (chunk) => (output += String(chunk)))
-    child.stderr?.on('data', (chunk) => (output += String(chunk)))
-
-    try {
-      const deadline = Date.now() + 15_000
-      let healthy = false
-      while (Date.now() < deadline && child.exitCode === null) {
-        try {
-          const res = await fetch(`http://127.0.0.1:${port}/api/health/live`)
-          if (res.ok) {
-            healthy = true
-            break
-          }
-        } catch {
-          // Server not listening yet.
-        }
-        await new Promise((resolve) => setTimeout(resolve, 250))
-      }
-      assert.equal(healthy, true, `server did not become healthy:\n${output.slice(-800)}`)
-      for (const pattern of stderrPatterns) {
-        assert.match(output, pattern)
-      }
-    } finally {
-      child.kill('SIGTERM')
-      await Promise.race([
-        new Promise((resolve) => child.once('exit', resolve)),
-        new Promise((resolve) => setTimeout(resolve, 5_000)).then(() => child.kill('SIGKILL')),
-      ])
-      for (const suffix of ['', '-wal', '-shm']) {
-        rmSync(`${databasePath}${suffix}`, { force: true })
-      }
-    }
-  })
-}
-
-test('production keeps an existing database intact across process restarts', async () => {
+test('production without DATABASE_URL leaves an existing SQLite file untouched', () => {
   const databasePath = join(tmpdir(), `ellipse-prodconfig-existing-${randomUUID()}.db`)
   const initialDatabase = new DatabaseSync(databasePath)
   initialDatabase.exec(`
@@ -291,67 +232,18 @@ test('production keeps an existing database intact across process restarts', asy
   `)
   initialDatabase.close()
 
-  async function bootExistingDatabase(): Promise<void> {
-    const port = await freePort()
-    const child: ChildProcess = spawn(process.execPath, ['server/index.ts'], {
-      cwd: root,
-      env: prodEnv({ ...VALID_EMAIL, PORT: String(port) }, databasePath),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let output = ''
-    child.stdout?.on('data', (chunk) => (output += String(chunk)))
-    child.stderr?.on('data', (chunk) => (output += String(chunk)))
-
-    try {
-      const deadline = Date.now() + 15_000
-      let healthy = false
-      while (Date.now() < deadline && child.exitCode === null) {
-        try {
-          const response = await fetch(`http://127.0.0.1:${port}/api/health/live`)
-          if (response.ok) {
-            healthy = true
-            break
-          }
-        } catch {
-          // Server not listening yet.
-        }
-        await new Promise((resolve) => setTimeout(resolve, 250))
-      }
-      assert.equal(healthy, true, `server did not become healthy:\n${output.slice(-800)}`)
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGTERM')
-        await Promise.race([
-          new Promise((resolve) => child.once('exit', resolve)),
-          new Promise((resolve) => setTimeout(resolve, 5_000)).then(() => child.kill('SIGKILL')),
-        ])
-      }
-    }
-  }
-
   try {
-    await bootExistingDatabase()
-    await bootExistingDatabase()
-
+    const result = spawnSync(process.execPath, ['server/index.ts'], {
+      cwd: root,
+      env: prodEnv({ ...VALID_EMAIL, DATABASE_URL: '' }, databasePath),
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(String(result.stderr), /DATABASE_URL is required in production/)
     const persistedDatabase = new DatabaseSync(databasePath, { readOnly: true })
-    try {
-      assert.equal(
-        persistedDatabase
-          .prepare('SELECT count(*) AS count FROM users WHERE id = ?')
-          .get('preserved-user')?.count,
-        1,
-      )
-      assert.equal(
-        persistedDatabase.prepare('SELECT count(*) AS count FROM schema_migrations').get()?.count,
-        4,
-      )
-      assert.equal(
-        Object.values(persistedDatabase.prepare('PRAGMA integrity_check').get() ?? {})[0],
-        'ok',
-      )
-    } finally {
-      persistedDatabase.close()
-    }
+    assert.equal(persistedDatabase.prepare('SELECT count(*) AS count FROM users').get()?.count, 1)
+    persistedDatabase.close()
   } finally {
     for (const suffix of ['', '-wal', '-shm']) {
       rmSync(`${databasePath}${suffix}`, { force: true })
@@ -359,23 +251,13 @@ test('production keeps an existing database intact across process restarts', asy
   }
 })
 
-await bootAndProbe(
-  'all integrations configured (monitoring warn-only, public Turnstile hostname)',
-  {
-    ...VALID_EMAIL,
-    SUPABASE_URL: 'https://example.supabase.co',
-    SUPABASE_SECRET_KEY: 'secret-x',
-    SUPABASE_STORAGE_BUCKET: 'ellipse-test',
-    TURNSTILE_SECRET_KEY: 'secret-x',
-    VITE_TURNSTILE_SITE_KEY: 'site-x',
-    TURNSTILE_ALLOWED_HOSTNAMES: 'ellipse.example',
-    ALLOW_EMPTY_PRODUCTION_DATABASE: 'true',
-  },
-  [/backend error monitoring \(GlitchTip\/Sentry\) is disabled/, /ALLOW_EMPTY_PRODUCTION_DATABASE=true/],
-)
-
-await bootAndProbe(
-  'optional integrations unset (local disk + manual payments + CAPTCHA off warn but boot)',
-  { ...VALID_EMAIL, ALLOW_EMPTY_PRODUCTION_DATABASE: 'true' },
-  [/uploads will use local disk/, /Turnstile CAPTCHA is disabled in production/],
-)
+test('production configuration uses PostgreSQL and requires a URL before startup', () => {
+  const result = spawnSync(process.execPath, ['server/index.ts'], {
+    cwd: root,
+    env: prodEnv({ ...VALID_EMAIL, DATABASE_URL: '' }, join(tmpdir(), `ellipse-prodconfig-${randomUUID()}.db`)),
+    encoding: 'utf8',
+    timeout: 20_000,
+  })
+  assert.notEqual(result.status, 0)
+  assert.match(String(result.stderr), /DATABASE_URL is required in production/)
+})

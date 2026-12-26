@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Resend } from 'resend'
 import { config } from '../config.ts'
-import { getAll, nowIso, run } from '../db.ts'
+import { afterCommit, getAll, nowIso, run } from '../db.ts'
 import { log } from '../logger.ts'
 import type { EmailContent } from './email-templates.ts'
 
@@ -23,8 +23,8 @@ export interface EmailMessage extends EmailContent {
  * failed email provider never blocks registration, funding, or help requests.
  * In development (no RESEND_API_KEY) messages are logged and marked skipped.
  */
-export function queueEmail(message: EmailMessage): void {
-  run(
+export async function queueEmail(message: EmailMessage): Promise<void> {
+  await run(
     `INSERT INTO notification_outbox
       (id, to_email, subject, html, text_body, status, attempts, created_at)
      VALUES (?, ?, ?, ?, ?, 'pending', 0, ?)`,
@@ -39,7 +39,7 @@ export function queueEmail(message: EmailMessage): void {
   )
   // Defer until after the current transaction commits; otherwise the
   // provider could send an email for a write that later rolls back.
-  setImmediate(() => {
+  afterCommit(() => {
     void flushOutbox().catch((error: unknown) => {
       log('warn', 'email_flush_failed', {
         error: error instanceof Error ? error.message : String(error),
@@ -67,7 +67,7 @@ async function deliver(row: OutboxRow): Promise<void> {
         ? { preview: row.text_body?.slice(0, 1000) ?? '' }
         : {}),
     })
-    run(
+    await run(
       `UPDATE notification_outbox SET status = 'skipped', sent_at = ?, last_error = ? WHERE id = ?`,
       [nowIso(), 'RESEND_API_KEY is not configured', row.id],
     )
@@ -91,7 +91,7 @@ async function deliver(row: OutboxRow): Promise<void> {
     throw new Error(`Resend ${error.name}: ${error.message}`.slice(0, 500))
   }
 
-  run(
+  await run(
     `UPDATE notification_outbox
      SET status = 'sent', sent_at = ?, attempts = attempts + 1, provider_id = ?, last_error = NULL
      WHERE id = ?`,
@@ -105,7 +105,7 @@ async function deliver(row: OutboxRow): Promise<void> {
  * status/attempts columns make the worker safe to run on multiple instances.
  */
 export async function flushOutbox(limit = 20): Promise<number> {
-  const rows = getAll<OutboxRow>(
+  const rows = await getAll<OutboxRow>(
     `SELECT id, to_email, subject, html, text_body, attempts
      FROM notification_outbox
      WHERE status IN ('pending', 'failed') AND attempts < 5
@@ -121,7 +121,7 @@ export async function flushOutbox(limit = 20): Promise<number> {
       sent += 1
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      run(
+      await run(
         `UPDATE notification_outbox
          SET status = 'failed', attempts = attempts + 1, last_error = ?
          WHERE id = ?`,

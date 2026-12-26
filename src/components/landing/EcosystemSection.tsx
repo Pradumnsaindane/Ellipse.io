@@ -1,10 +1,12 @@
-import { ArrowRight, Compass, Layers3, ShieldCheck, Users } from 'lucide-react'
+import { ArrowRight, CheckCheck, Compass, Globe2, Layers3, Sparkles, Users } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { AwardLaurel } from '@/components/landing/AwardLaurel'
 import { StartupCard } from '@/components/startups/StartupCard'
 import { Reveal } from '@/components/ui/Reveal'
 import { Skeleton } from '@/components/ui/Skeleton'
+import { Stars } from '@/components/ui/Stars'
 import { api } from '@/lib/api'
 import { buttonStyles } from '@/lib/buttonStyles'
 import type { PaginatedStartups } from '@/lib/types'
@@ -31,6 +33,27 @@ export function EcosystemSection() {
 
   const stats = [
     {
+      icon: Globe2,
+      score: data ? `${data.total}+` : 'Live',
+      label: 'Startups Building',
+      stars: true,
+    },
+    {
+      icon: CheckCheck,
+      score: data ? `${data.categories.length || 10}+` : 'Curated',
+      label: 'Industries',
+      stars: false,
+    },
+    {
+      icon: Sparkles,
+      score: '$199',
+      label: 'Annual Starter Plan',
+      stars: true,
+    },
+  ]
+
+  const networkStats = [
+    {
       icon: Compass,
       value: data ? `${data.total}` : '—',
       label: data?.total === 1 ? 'startup building in public' : 'startups building in public',
@@ -45,44 +68,52 @@ export function EcosystemSection() {
 
   return (
     <section id="ecosystem" className="container-page scroll-mt-28 pt-16 sm:pt-20">
-      <Reveal className="flex flex-col items-center text-center">
-        <div className="flex flex-wrap items-center justify-center gap-x-12 gap-y-5">
-          {['Founder-ready profiles', 'Investor-ready context'].map((award) => (
-            <div
-              key={award}
-              className="flex items-center gap-3 font-display text-[13px] font-semibold text-ink"
-            >
-              <span aria-hidden="true" className="h-10 w-5 rounded-[50%] border-l border-zinc-300" />
-              {award}
-              <span aria-hidden="true" className="h-10 w-5 rounded-[50%] border-r border-zinc-300" />
-            </div>
-          ))}
+      <Reveal className="flex flex-col items-center gap-7 text-center">
+        <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-8">
+          <AwardLaurel
+            label={
+              <>
+                Founder-Ready
+                <br />
+                Startup Workspace
+              </>
+            }
+          />
+          <span className="hidden h-10 w-px bg-line sm:block" aria-hidden="true" />
+          <AwardLaurel
+            label={
+              <>
+                Built for
+                <br />
+                Investor Discovery
+              </>
+            }
+          />
         </div>
-        <p className="mt-7 text-[15px] text-muted">
-          Built for founders, investors, operators, and the teams behind ambitious ideas
+
+        <p className="text-[13px] text-muted sm:text-[14px]">
+          Trusted by founders, backers, and operators building companies in the open
         </p>
-        <div className="mt-6 grid w-full max-w-[620px] grid-cols-1 gap-2 sm:grid-cols-3">
-          {[
-            { icon: ShieldCheck, value: 'Verified', label: 'Founder profiles' },
-            { icon: Compass, value: 'Live', label: 'Startup discovery' },
-            { icon: Users, value: 'Direct', label: 'Founder collaboration' },
-          ].map((item) => (
+
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {stats.map((item) => (
             <div
               key={item.label}
-              className="flex items-center justify-center gap-3 rounded-[14px] border border-line bg-white px-3 py-3"
+              className="flex items-center gap-2.5 rounded-full border border-line bg-white px-4 py-2.5 shadow-[0_1px_0_rgba(9,9,11,0.03)] sm:px-5"
             >
-              <item.icon className="size-4 text-brand" strokeWidth={1.8} />
-              <div className="text-left">
-                <p className="text-[12px] font-semibold">{item.value}</p>
-                <p className="text-[9.5px] text-subtle">{item.label}</p>
-              </div>
+              <item.icon className="size-4 text-muted" strokeWidth={1.7} aria-hidden="true" />
+              <span className="flex items-baseline gap-1.5">
+                <span className="text-[13px] font-semibold">{item.score}</span>
+                <span className="text-[12px] text-muted">{item.label}</span>
+              </span>
+              {item.stars ? <Stars count={5} size={10} className="hidden sm:inline-flex" /> : null}
             </div>
           ))}
         </div>
       </Reveal>
 
-      <div className="mt-8 grid gap-3 rounded-[20px] border border-line bg-white p-2 sm:grid-cols-3">
-        {stats.map((stat) => (
+      <div className="mt-10 grid gap-3 rounded-[20px] border border-line bg-white p-2 sm:grid-cols-3">
+        {networkStats.map((stat) => (
           <div
             key={stat.label}
             className="flex items-center gap-3 rounded-[14px] px-4 py-3.5 transition-colors hover:bg-panel/60"

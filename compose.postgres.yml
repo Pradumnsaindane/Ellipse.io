@@ -1,0 +1,30 @@
+services:
+  ellipse-postgres:
+    image: postgres:17-alpine
+    container_name: ellipse-postgres
+    restart: unless-stopped
+
+    env_file:
+      - .env.postgres.local
+
+    ports:
+      - "127.0.0.1:5435:5432"
+
+    volumes:
+      - ellipse_postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  ellipse_postgres_data:
+    name: ellipse_postgres_data

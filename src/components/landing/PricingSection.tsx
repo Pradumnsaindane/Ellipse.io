@@ -1,118 +1,182 @@
-import { ArrowRight, BadgeCheck, Check, Info, Minus, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Check, Info, Minus, ShieldCheck, Sparkles, Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import pricingHeader from '@/assets/landing/pricing-header.jpg'
 import { Reveal } from '@/components/ui/Reveal'
 import { useAuth } from '@/lib/auth-context'
 import { buttonStyles } from '@/lib/buttonStyles'
-import { cn } from '@/lib/cn'
 import { PLAN_COMPARISON, PLANS } from '@/lib/plans'
 
 export function PricingSection() {
   const { user } = useAuth()
+  const starter = PLANS[0]
+  const advanced = PLANS[1]
 
   return (
     <section id="pricing" className="container-page scroll-mt-28 pt-24 sm:pt-32">
       <Reveal className="flex flex-col items-center text-center">
-        <span className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-          <span className="size-1.5 rounded-full bg-brand" />
-          Pricing
+        <span className="grid size-14 place-items-center rounded-[18px] border border-line bg-white shadow-[0_3px_16px_-8px_rgba(9,9,11,0.2)]">
+          <span className="font-display text-xl font-semibold">$</span>
         </span>
-        <h2 className="mt-4 max-w-2xl text-balance text-[34px] font-semibold leading-[1.08] tracking-[-0.045em] sm:text-[46px]">
-          Stay in Control with Seamless Startup Access
+        <h2 className="mt-6 max-w-2xl text-balance text-[34px] font-semibold leading-[1.08] tracking-[-0.045em] sm:text-[44px] lg:text-[50px]">
+          Stay in Control with Seamless Access
         </h2>
         <p className="mt-4 max-w-xl text-[14px] leading-[1.8] text-muted sm:text-[15px]">
-          Start with the essentials or add the deeper operating layer. Both plans are billed once a
-          year — no monthly surprises.
+          Annual plans built for ambitious startups. Publish with Starter or unlock AI tools and
+          custom domains with Advanced.
         </p>
-        <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 text-[10px] font-semibold text-muted">
-          <BadgeCheck className="size-3.5 text-brand" />
-          Annual billing · prices in USD
+
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {[
+            { icon: BadgeCheck, label: 'Annual billing · USD' },
+            { icon: ShieldCheck, label: 'No card to explore' },
+            { icon: Zap, label: 'AI & Domain tools' },
+          ].map((item) => (
+            <span
+              key={item.label}
+              className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-[11px] font-medium"
+            >
+              <item.icon className="size-4 text-ink" strokeWidth={1.8} aria-hidden="true" />
+              {item.label}
+            </span>
+          ))}
         </div>
       </Reveal>
 
-      <div className="mx-auto mt-9 grid max-w-[980px] items-stretch gap-4 sm:grid-cols-2">
-        {PLANS.map((plan, index) => {
-          const targetHref = user
-            ? `/dashboard?tab=billing&plan=${plan.id}`
-            : `/signup?plan=${plan.id}&next=/dashboard`
-          return (
-            <Reveal key={plan.id} delay={index * 70}>
-              <div
-                className={cn(
-                  'relative flex h-full flex-col overflow-hidden rounded-[26px] border p-2.5 transition-transform duration-300 hover:-translate-y-0.5',
-                  plan.highlighted
-                    ? 'border-ink bg-ink text-white shadow-[0_40px_80px_-50px_rgba(9,9,11,0.7)]'
-                    : 'border-line bg-[#f4f4f5]',
-                )}
-              >
-                {plan.highlighted ? (
-                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_8%,rgba(11,107,122,0.55),transparent_42%)]" />
-                ) : null}
-                <div className="relative flex items-center justify-between px-4 py-3">
-                  <span className={cn('text-[15px] font-semibold', plan.highlighted && 'text-white')}>
-                    {plan.name}
+      <Reveal className="mx-auto mt-10 max-w-[960px]" delay={80}>
+        <div className="grid items-stretch gap-5 sm:grid-cols-2">
+          <div className="flex flex-col rounded-[25px] bg-[#f4f4f5] p-3 transition-transform duration-300 hover:-translate-y-0.5">
+            <div className="flex h-[65px] items-center justify-between px-4">
+              <span className="text-lg font-semibold text-ink">{starter.name}</span>
+              <span className="rounded-full border border-line bg-white px-3 py-1 text-[10px] font-semibold text-muted">
+                {starter.badge}
+              </span>
+            </div>
+            <div className="flex flex-1 flex-col rounded-[20px] bg-white p-6 sm:p-7">
+              <div>
+                <div className="flex items-end gap-1.5">
+                  <span className="font-display text-[46px] font-semibold leading-none tracking-[-0.05em]">
+                    ${starter.annualPrice}
                   </span>
-                  {plan.highlighted ? (
-                    <span className="rounded-full bg-white px-3 py-1 text-[9px] font-semibold text-ink">
-                      {plan.badge}
-                    </span>
-                  ) : (
-                    <span className="rounded-full border border-line bg-white px-3 py-1 text-[9px] font-semibold text-muted">
-                      {plan.badge}
-                    </span>
-                  )}
                 </div>
-
-                <div className="relative flex flex-1 flex-col rounded-[19px] bg-white p-6 text-ink sm:p-7">
-                  <div className="flex items-end gap-1.5">
-                    <span className="font-display text-[48px] font-semibold leading-none tracking-[-0.055em]">
-                      ${plan.annualPrice}
-                    </span>
-                    <span className="pb-1 text-[12px] font-medium text-subtle">/year</span>
-                  </div>
-                  <p className="mt-1 text-[10px] font-medium text-subtle">
-                    Equivalent to {plan.monthlyEquivalent}/mo, billed annually
-                  </p>
-                  <p className="mt-2.5 text-[11px] leading-relaxed text-muted">{plan.description}</p>
-
-                  <Link
-                    to={targetHref}
-                    className={buttonStyles({
-                      className: cn('mt-6 w-full', plan.highlighted && 'bg-ink text-white'),
-                      variant: plan.highlighted ? 'primary' : 'secondary',
-                    })}
-                  >
-                    {user ? `Select ${plan.name} in workspace` : plan.cta}
-                    <ArrowRight className="size-4" />
-                  </Link>
-
-                  <ul className="mt-6 space-y-2.5">
-                    {plan.features.map((feature) => (
-                      <li key={feature} className="flex items-start gap-2.5 text-[12px] leading-snug">
-                        <BadgeCheck
-                          className="mt-0.5 size-4 shrink-0 fill-ink text-white"
-                          strokeWidth={1.6}
-                          aria-hidden="true"
-                        />
-                        <span className="text-muted">{feature}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  <div className="mt-auto pt-6">
-                    <p className="flex items-start gap-1.5 text-[9px] leading-relaxed text-subtle">
-                      <Info className="mt-0.5 size-3 shrink-0" />
-                      Online subscription checkout is not connected on this deployment yet. Selecting
-                      a plan configures your workspace preference without charging your card.
-                    </p>
-                  </div>
-                </div>
+                <p className="mt-1.5 text-[12px] font-medium text-muted">/year</p>
+                <p className="mt-1 text-[11px] text-subtle">
+                  Equivalent to {starter.monthlyEquivalent}/month · billed annually
+                </p>
               </div>
-            </Reveal>
-          )
-        })}
-      </div>
 
-      <Reveal className="mx-auto mt-8 max-w-[980px]" delay={120}>
+              <Link
+                to={
+                  user
+                    ? `/dashboard?tab=billing&plan=${starter.id}`
+                    : `/signup?plan=${starter.id}&next=/dashboard`
+                }
+                className={buttonStyles({
+                  variant: 'subtle',
+                  className: 'mt-6 w-full bg-[#e4e4e7] text-ink hover:bg-[#d9d9de]',
+                })}
+              >
+                {user ? 'Select Starter in workspace' : starter.cta}
+                <ArrowRight className="size-4" />
+              </Link>
+
+              <ul className="mt-6 space-y-3">
+                {starter.features.map((benefit) => (
+                  <li key={benefit} className="flex items-start gap-2.5 text-[13px] font-medium">
+                    <BadgeCheck
+                      className="mt-0.5 size-[18px] shrink-0 fill-ink text-white"
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                    />
+                    <span className="text-ink">{benefit}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <p className="mt-auto flex items-start gap-1.5 pt-6 text-[9.5px] leading-relaxed text-subtle">
+                <Info className="mt-0.5 size-3 shrink-0" />
+                Online subscription checkout is not active yet. Plan selection saves your workspace
+                tier with zero charge.
+              </p>
+            </div>
+          </div>
+
+          <div className="relative flex flex-col overflow-hidden rounded-[25px] bg-[#0b1f3a] p-3 ring-2 ring-ink transition-transform duration-300 hover:-translate-y-0.5">
+            <img
+              src={pricingHeader}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 size-full object-cover opacity-55"
+            />
+            <div className="absolute inset-0 bg-linear-to-r from-[#0a2144]/90 via-[#0a2144]/65 to-[#102b50]/35" />
+            <div className="relative flex h-[65px] items-center justify-between px-4">
+              <span className="text-lg font-semibold text-white">{advanced.name}</span>
+              <span className="rounded-full bg-white px-3 py-1.5 text-[10px] font-semibold text-ink">
+                Recommended
+              </span>
+            </div>
+            <div className="relative flex flex-1 flex-col rounded-[20px] bg-white p-6 sm:p-7">
+              <div>
+                <div className="flex items-end gap-1.5">
+                  <span className="font-display text-[46px] font-semibold leading-none tracking-[-0.05em]">
+                    ${advanced.annualPrice}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[12px] font-medium text-muted">/year</p>
+                <p className="mt-1 text-[11px] text-subtle">
+                  Equivalent to {advanced.monthlyEquivalent}/month · billed annually
+                </p>
+              </div>
+
+              <Link
+                to={
+                  user
+                    ? `/dashboard?tab=billing&plan=${advanced.id}`
+                    : `/signup?plan=${advanced.id}&next=/dashboard`
+                }
+                className={buttonStyles({ className: 'mt-6 w-full' })}
+              >
+                {user ? 'Select Advanced in workspace' : advanced.cta}
+                <ArrowRight className="size-4" />
+              </Link>
+
+              <ul className="mt-6 space-y-3">
+                {advanced.features.map((benefit) => (
+                  <li key={benefit} className="flex items-start gap-2.5 text-[13px] font-medium">
+                    <BadgeCheck
+                      className="mt-0.5 size-[18px] shrink-0 fill-ink text-white"
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                    />
+                    <span className="text-ink">{benefit}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <p className="mt-auto flex items-start gap-1.5 pt-6 text-[9.5px] leading-relaxed text-subtle">
+                <Info className="mt-0.5 size-3 shrink-0" />
+                Includes AI Business Copilot diagnostics and Custom Domain DNS configuration tools.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 flex flex-col items-center justify-center gap-3 rounded-[20px] bg-[#f4f4f5] px-5 py-4 sm:flex-row sm:gap-4">
+          <span className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-2 text-[11px] font-semibold shadow-[0_1px_0_rgba(9,9,11,0.04)]">
+            <ShieldCheck className="size-4 text-emerald-600" strokeWidth={1.8} />
+            Transparent billing
+          </span>
+          <p className="text-center text-[12px] text-muted sm:text-left">
+            Starter ($199/yr) and Advanced ($999/yr) are annual plans — no monthly surprises or
+            simulated charges.
+          </p>
+          <span className="hidden items-center gap-2 text-[10px] font-semibold text-subtle sm:flex">
+            <Sparkles className="size-3.5 text-brand" />
+            USD Annual
+          </span>
+        </div>
+      </Reveal>
+
+      <Reveal className="mx-auto mt-8 max-w-[960px]" delay={120}>
         <div className="overflow-hidden rounded-[22px] border border-line bg-white">
           <div className="flex flex-col gap-2 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div>
@@ -125,7 +189,8 @@ export function PricingSection() {
               to={user ? '/dashboard?tab=billing' : '/signup?next=/dashboard'}
               className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-muted hover:text-ink"
             >
-              {user ? 'Manage workspace plan' : 'Start with an account'} <ArrowRight className="size-3" />
+              {user ? 'Manage workspace plan' : 'Start with an account'}{' '}
+              <ArrowRight className="size-3" />
             </Link>
           </div>
           <div className="divide-y divide-line">
@@ -163,18 +228,6 @@ export function PricingSection() {
           </div>
         </div>
       </Reveal>
-
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[10px] text-subtle">
-        <span className="inline-flex items-center gap-1.5">
-          <ShieldCheck className="size-3.5 text-emerald-600" />
-          Secure account and data handling
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Sparkles className="size-3.5 text-brand" />
-          Switch workspace tiers anytime
-        </span>
-        <span>Prices are annual, not monthly.</span>
-      </div>
     </section>
   )
 }

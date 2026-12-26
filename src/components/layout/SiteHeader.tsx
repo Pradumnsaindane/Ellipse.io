@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  ChevronRight,
   Compass,
   Globe2,
   LayoutDashboard,
@@ -11,22 +12,22 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/ui/Avatar'
-import { buttonStyles } from '@/lib/buttonStyles'
 import { Logo } from '@/components/ui/Logo'
 import { useAuth } from '@/lib/auth-context'
+import { buttonStyles } from '@/lib/buttonStyles'
 import { cn } from '@/lib/cn'
 
 const navItems = [
   { label: 'Home', to: '/' },
-  { label: 'Explore', to: '/explore' },
-  { label: 'How it works', to: '/#how-it-works' },
-  { label: 'Product', to: '/#product' },
-  { label: 'Investors', to: '/#investors' },
+  { label: 'Features', to: '/#features' },
   { label: 'Pricing', to: '/#pricing' },
+  { label: 'Reviews', to: '/#reviews' },
+  { label: 'Explore', to: '/explore' },
 ]
 
 const pageItems = [
@@ -40,12 +41,14 @@ const pageItems = [
 
 export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app' }) {
   const { user, logout, demoMode, emailVerificationRequired, resendVerification } = useAuth()
+  const reduced = useReducedMotion()
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [pagesOpen, setPagesOpen] = useState(false)
   const [userOpen, setUserOpen] = useState(false)
   const [resending, setResending] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const pagesRef = useRef<HTMLDivElement>(null)
   const userRef = useRef<HTMLDivElement>(null)
 
@@ -56,6 +59,13 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
       setUserOpen(false)
     })
   }, [location.pathname, location.hash])
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 18)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   useEffect(() => {
     const handleClick = (event: MouseEvent) => {
@@ -110,21 +120,26 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
     <header
       className={cn(
         'z-50 w-full',
-        variant === 'landing' ? 'fixed inset-x-0 top-3' : 'sticky top-0',
+        variant === 'landing' ? 'fixed inset-x-0 top-3.5' : 'sticky top-0',
       )}
     >
-      <div className={variant === 'app' ? 'border-b border-line bg-white/90 backdrop-blur-xl' : 'container-page'}>
+      <div className={variant === 'app' ? 'border-b border-line bg-white/92 backdrop-blur-xl' : 'container-page'}>
         <div
           className={cn(
-            'flex items-center justify-between gap-4',
+            'flex items-center justify-between gap-4 transition-all duration-300',
             variant === 'landing'
-              ? 'h-[66px] rounded-[18px] border border-black/[0.06] bg-white/92 px-3 shadow-[0_12px_36px_-28px_rgba(9,9,11,0.38)] backdrop-blur-xl sm:px-4'
-              : 'container-page h-[68px]',
+              ? cn(
+                  'h-[62px] rounded-full border bg-white/90 px-3 backdrop-blur-xl sm:px-4',
+                  scrolled
+                    ? 'border-line shadow-[0_14px_38px_-22px_rgba(9,9,11,0.34)]'
+                    : 'border-black/[0.06] shadow-[0_10px_32px_-24px_rgba(9,9,11,0.22)]',
+                )
+              : 'container-page h-[66px]',
           )}
         >
           <Logo onClick={() => setMobileOpen(false)} />
 
-          <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-0.5 lg:flex">
             {navItems.map((item) => (
               <Link
                 key={item.label}
@@ -145,24 +160,30 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
                 Pages
                 <ChevronDown className={cn('size-3.5 transition-transform', pagesOpen && 'rotate-180')} />
               </button>
-              {pagesOpen ? (
-                <div
-                  role="menu"
-                  className="absolute left-1/2 top-full z-50 mt-2 w-56 -translate-x-1/2 rounded-2xl border border-line bg-white p-2 shadow-xl"
-                >
-                  {pageItems.map((item) => (
-                    <Link
-                      key={item.label}
-                      to={item.to}
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-panel hover:text-ink"
-                    >
-                      <item.icon className="size-4" strokeWidth={1.7} />
-                      {item.label}
-                    </Link>
-                  ))}
-                </div>
-              ) : null}
+              <AnimatePresence>
+                {pagesOpen ? (
+                  <motion.div
+                    role="menu"
+                    initial={reduced ? false : { opacity: 0, y: 8, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={reduced ? undefined : { opacity: 0, y: 6, scale: 0.98 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="absolute left-1/2 top-full z-50 mt-2.5 w-56 -translate-x-1/2 rounded-2xl border border-line bg-white p-2 shadow-xl"
+                  >
+                    {pageItems.map((item) => (
+                      <Link
+                        key={item.label}
+                        to={item.to}
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-panel hover:text-ink"
+                      >
+                        <item.icon className="size-4" strokeWidth={1.7} />
+                        {item.label}
+                      </Link>
+                    ))}
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
             </div>
           </nav>
 
@@ -180,54 +201,60 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
                   <span className="max-w-28 truncate text-[13px] font-medium">{user.name.split(' ')[0]}</span>
                   <ChevronDown className={cn('size-3.5 text-muted transition-transform', userOpen && 'rotate-180')} />
                 </button>
-                {userOpen ? (
-                  <div
-                    role="menu"
-                    className="absolute right-0 top-full z-50 mt-2 w-52 rounded-2xl border border-line bg-white p-2 shadow-xl"
-                  >
-                    <Link
-                      to="/dashboard"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
+                <AnimatePresence>
+                  {userOpen ? (
+                    <motion.div
+                      role="menu"
+                      initial={reduced ? false : { opacity: 0, y: 8, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={reduced ? undefined : { opacity: 0, y: 6, scale: 0.98 }}
+                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      className="absolute right-0 top-full z-50 mt-2.5 w-52 rounded-2xl border border-line bg-white p-2 shadow-xl"
                     >
-                      <LayoutDashboard className="size-4" /> Dashboard
-                    </Link>
-                    <Link
-                      to="/publish"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
-                    >
-                      <PlusCircle className="size-4" /> Publish a startup
-                    </Link>
-                    <Link
-                      to="/copilot"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
-                    >
-                      <Sparkles className="size-4" /> AI Copilot
-                    </Link>
-                    <Link
-                      to="/domains"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
-                    >
-                      <Globe2 className="size-4" /> Custom domains
-                    </Link>
-                    {demoMode ? (
-                      <p className="mt-1 border-t border-line px-3 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
-                        Demo account
-                      </p>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-red-600 hover:bg-red-50"
+                      <Link
+                        to="/dashboard"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
                       >
-                        <LogOut className="size-4" /> Sign out
-                      </button>
-                    )}
-                  </div>
-                ) : null}
+                        <LayoutDashboard className="size-4" /> Dashboard
+                      </Link>
+                      <Link
+                        to="/publish"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
+                      >
+                        <PlusCircle className="size-4" /> Publish a startup
+                      </Link>
+                      <Link
+                        to="/copilot"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
+                      >
+                        <Sparkles className="size-4" /> AI Copilot
+                      </Link>
+                      <Link
+                        to="/domains"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-panel hover:text-ink"
+                      >
+                        <Globe2 className="size-4" /> Custom domains
+                      </Link>
+                      {demoMode ? (
+                        <p className="mt-1 border-t border-line px-3 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
+                          Demo account
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleLogout}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-red-600 hover:bg-red-50"
+                        >
+                          <LogOut className="size-4" /> Sign out
+                        </button>
+                      )}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
             ) : (
               <>
@@ -237,9 +264,12 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
                 >
                   Log in
                 </Link>
-                <Link to="/signup?next=/publish" className={buttonStyles({ size: 'sm', className: 'pl-4 pr-3' })}>
+                <Link
+                  to="/signup?next=/publish"
+                  className={buttonStyles({ size: 'sm', className: 'h-10 pl-4 pr-3.5' })}
+                >
                   Publish startup
-                  <PlusCircle className="size-4" />
+                  <ChevronRight className="size-3.5" />
                 </Link>
               </>
             )}
@@ -294,80 +324,89 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
         </div>
       ) : null}
 
-      {mobileOpen ? (
-        <div id="mobile-menu" className="container-page mt-2 lg:hidden">
-          <div className="rounded-[24px] border border-line bg-white p-3 shadow-xl">
-            <nav aria-label="Mobile primary" className="grid gap-1">
-              {[
-                ...navItems,
-                { label: 'AI Copilot', to: '/copilot' },
-                { label: 'Custom domains', to: '/domains' },
-                { label: 'FAQ', to: '/#faq' },
-                { label: 'Latest updates', to: '/blog' },
-              ].map((item) => (
-                <Link
-                  key={item.label}
-                  to={item.to}
-                  onClick={() => setMobileOpen(false)}
-                  className="rounded-xl px-3 py-3 text-sm font-medium text-muted hover:bg-panel hover:text-ink"
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </nav>
-            <div className="mt-3 grid gap-2 border-t border-line pt-3">
-              {user ? (
-                <>
+      <AnimatePresence>
+        {mobileOpen ? (
+          <motion.div
+            id="mobile-menu"
+            initial={reduced ? false : { opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduced ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            className="container-page mt-2 lg:hidden"
+          >
+            <div className="rounded-[24px] border border-line bg-white p-3 shadow-xl">
+              <nav aria-label="Mobile primary" className="grid gap-1">
+                {[
+                  ...navItems,
+                  { label: 'AI Copilot', to: '/copilot' },
+                  { label: 'Custom domains', to: '/domains' },
+                  { label: 'FAQ', to: '/#faq' },
+                  { label: 'Latest updates', to: '/blog' },
+                ].map((item) => (
                   <Link
-                    to="/dashboard"
+                    key={item.label}
+                    to={item.to}
                     onClick={() => setMobileOpen(false)}
-                    className={buttonStyles({ variant: 'secondary', size: 'md' })}
+                    className="rounded-xl px-3 py-3 text-sm font-medium text-muted hover:bg-panel hover:text-ink"
                   >
-                    <LayoutDashboard className="size-4" /> Dashboard
+                    {item.label}
                   </Link>
-                  <Link
-                    to="/publish"
-                    onClick={() => setMobileOpen(false)}
-                    className={buttonStyles({ size: 'md' })}
-                  >
-                    <PlusCircle className="size-4" /> Publish a startup
-                  </Link>
-                  {demoMode ? (
-                    <p className="py-2 text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
-                      Demo account
-                    </p>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                ))}
+              </nav>
+              <div className="mt-3 grid gap-2 border-t border-line pt-3">
+                {user ? (
+                  <>
+                    <Link
+                      to="/dashboard"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonStyles({ variant: 'secondary', size: 'md' })}
                     >
-                      <LogOut className="size-4" /> Sign out
-                    </button>
-                  )}
-                </>
-              ) : (
-                <>
-                  <Link
-                    to="/login"
-                    onClick={() => setMobileOpen(false)}
-                    className={buttonStyles({ variant: 'secondary', size: 'md' })}
-                  >
-                    Log in
-                  </Link>
-                  <Link
-                    to="/signup?next=/publish"
-                    onClick={() => setMobileOpen(false)}
-                    className={buttonStyles({ size: 'md' })}
-                  >
-                    <PlusCircle className="size-4" /> Publish your startup
-                  </Link>
-                </>
-              )}
+                      <LayoutDashboard className="size-4" /> Dashboard
+                    </Link>
+                    <Link
+                      to="/publish"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonStyles({ size: 'md' })}
+                    >
+                      <PlusCircle className="size-4" /> Publish a startup
+                    </Link>
+                    {demoMode ? (
+                      <p className="py-2 text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-subtle">
+                        Demo account
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                      >
+                        <LogOut className="size-4" /> Sign out
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      to="/login"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonStyles({ variant: 'secondary', size: 'md' })}
+                    >
+                      Log in
+                    </Link>
+                    <Link
+                      to="/signup?next=/publish"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonStyles({ size: 'md' })}
+                    >
+                      <PlusCircle className="size-4" /> Publish your startup
+                    </Link>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      ) : null}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </header>
   )
 }

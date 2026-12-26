@@ -47,25 +47,25 @@ function param(value: string | string[]): string {
   return Array.isArray(value) ? (value[0] ?? '') : value
 }
 
-startupsRouter.get('/', (req, res) => {
+startupsRouter.get('/', async (req, res) => {
   const query = parseBody(listStartupsQuerySchema, req.query)
-  res.json(listStartups(query))
+  res.json(await listStartups(query))
 })
 
-startupsRouter.get('/featured', (_req, res) => {
-  res.json({ items: featuredStartups() })
+startupsRouter.get('/featured', async (_req, res) => {
+  res.json({ items: await featuredStartups() })
 })
 
-startupsRouter.get('/:slug', (req, res) => {
-  res.json(getStartupBySlug(param(req.params.slug), req.user?.id))
+startupsRouter.get('/:slug', async (req, res) => {
+  res.json(await getStartupBySlug(param(req.params.slug), req.user?.id))
 })
 
-startupsRouter.post('/', requireAuth, requireVerifiedEmail, (req, res) => {
+startupsRouter.post('/', requireAuth, requireVerifiedEmail, async (req, res) => {
   const user = authUser(req)
   const data = parseBody(startupSchema, req.body)
-  const startup = createStartup(user.id, data)
+  const startup = await createStartup(user.id, data)
 
-  recordAudit({
+  await recordAudit({
     actorId: user.id,
     action: 'startup.created',
     entityType: 'startup',
@@ -77,13 +77,13 @@ startupsRouter.post('/', requireAuth, requireVerifiedEmail, (req, res) => {
   res.status(201).json({ startup })
 })
 
-startupsRouter.patch('/:id', requireAuth, (req, res) => {
+startupsRouter.patch('/:id', requireAuth, async (req, res) => {
   const user = authUser(req)
   const startupId = param(req.params.id)
   const data = parseBody(updateStartupSchema, req.body)
-  const startup = updateStartup(startupId, user.id, data)
+  const startup = await updateStartup(startupId, user.id, data)
 
-  recordAudit({
+  await recordAudit({
     actorId: user.id,
     action: 'startup.updated',
     entityType: 'startup',
@@ -95,12 +95,12 @@ startupsRouter.patch('/:id', requireAuth, (req, res) => {
   res.json({ startup })
 })
 
-startupsRouter.delete('/:id', requireAuth, (req, res) => {
+startupsRouter.delete('/:id', requireAuth, async (req, res) => {
   const user = authUser(req)
   const startupId = param(req.params.id)
-  deleteStartup(startupId, user.id)
+  await deleteStartup(startupId, user.id)
 
-  recordAudit({
+  await recordAudit({
     actorId: user.id,
     action: 'startup.deleted',
     entityType: 'startup',
@@ -130,14 +130,14 @@ startupsRouter.post(
       // credit the startup only when the signed webhook settles the row.
       // Stripe-side idempotency is keyed by the funding id, so a retry
       // cannot create a second payable session for the same pledge.
-      const pending = createPendingFunding(
+      const pending = await createPendingFunding(
         startupId,
         user.id,
         payload.amount,
         payload.message || null,
       )
       const checkout = await createStripeCheckout(pending, pending.name, pending.currency)
-      recordAudit({
+      await recordAudit({
         actorId: user.id,
         action: 'funding.checkout_created',
         entityType: 'startup',
@@ -153,21 +153,21 @@ startupsRouter.post(
       return
     }
 
-    const result = withIdempotency({
+    const result = await withIdempotency({
       userId: user.id,
       scope: `startup:${startupId}:fund`,
       key: parseIdempotencyKey(req.get('idempotency-key')),
       payload,
-      execute: () => ({
+      execute: async () => ({
         status: 201,
-        body: recordFunding(startupId, user.id, payload),
+        body: await recordFunding(startupId, user.id, payload),
       }),
     })
 
     if (result.replayed) {
       res.setHeader('Idempotent-Replayed', 'true')
     } else {
-      recordAudit({
+      await recordAudit({
         actorId: user.id,
         action: 'funding.committed',
         entityType: 'startup',
@@ -198,21 +198,21 @@ startupsRouter.post(
       contactEmail: data.contactEmail,
     }
 
-    const result = withIdempotency({
+    const result = await withIdempotency({
       userId: user.id,
       scope: `startup:${startupId}:help`,
       key: parseIdempotencyKey(req.get('idempotency-key')),
       payload,
-      execute: () => ({
+      execute: async () => ({
         status: 201,
-        body: { request: requestHelp(startupId, user.id, payload) },
+        body: { request: await requestHelp(startupId, user.id, payload) },
       }),
     })
 
     if (result.replayed) {
       res.setHeader('Idempotent-Replayed', 'true')
     } else {
-      recordAudit({
+      await recordAudit({
         actorId: user.id,
         action: 'help.requested',
         entityType: 'startup',

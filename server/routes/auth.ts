@@ -31,10 +31,10 @@ authRouter.post('/register', async (req, res) => {
   await verifyTurnstile(data.turnstileToken, req.ip)
   const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
   const result = await registerUser(data)
-  if (previous) logoutUser(previous)
+  if (previous) await logoutUser(previous)
   setSessionCookie(res, result.token, result.expiresAt)
 
-  recordAudit({
+  await recordAudit({
     actorId: result.user.id,
     action: 'auth.register',
     entityType: 'user',
@@ -50,10 +50,10 @@ authRouter.post('/login', async (req, res) => {
   await verifyTurnstile(data.turnstileToken, req.ip)
   const previous = req.cookies?.[SESSION_COOKIE] as string | undefined
   const result = await authenticate(data)
-  if (previous) logoutUser(previous)
+  if (previous) await logoutUser(previous)
   setSessionCookie(res, result.token, result.expiresAt)
 
-  recordAudit({
+  await recordAudit({
     actorId: result.user.id,
     action: 'auth.login',
     entityType: 'user',
@@ -64,11 +64,11 @@ authRouter.post('/login', async (req, res) => {
   res.json({ user: result.user })
 })
 
-authRouter.post('/logout', (req, res) => {
+authRouter.post('/logout', async (req, res) => {
   const actorId = req.user?.id ?? null
-  logoutUser(req.cookies?.[SESSION_COOKIE] as string | undefined)
+  await logoutUser(req.cookies?.[SESSION_COOKIE] as string | undefined)
   clearSessionCookie(res)
-  recordAudit({
+  await recordAudit({
     actorId,
     action: 'auth.logout',
     entityType: 'session',
@@ -85,11 +85,11 @@ authRouter.get('/me', (req, res) => {
   })
 })
 
-authRouter.post('/verify-email', (req, res) => {
+authRouter.post('/verify-email', async (req, res) => {
   const data = parseBody(verifyEmailSchema, req.body)
-  const userId = verifyEmailToken(data.token)
+  const userId = await verifyEmailToken(data.token)
 
-  recordAudit({
+  await recordAudit({
     actorId: userId,
     action: 'auth.email_verified',
     entityType: 'user',
@@ -100,12 +100,12 @@ authRouter.post('/verify-email', (req, res) => {
   res.json({ ok: true })
 })
 
-authRouter.post('/resend-verification', requireAuth, (req, res) => {
+authRouter.post('/resend-verification', requireAuth, async (req, res) => {
   const user = req.user!
-  const queued = resendVerificationEmail(user.id)
+  const queued = await resendVerificationEmail(user.id)
 
   if (queued) {
-    recordAudit({
+    await recordAudit({
       actorId: user.id,
       action: 'auth.verification_resent',
       entityType: 'user',
@@ -123,9 +123,9 @@ authRouter.post('/resend-verification', requireAuth, (req, res) => {
 authRouter.post('/forgot-password', async (req, res) => {
   const data = parseBody(forgotPasswordSchema, req.body)
   await verifyTurnstile(data.turnstileToken, req.ip)
-  requestPasswordReset(data.email)
+  await requestPasswordReset(data.email)
 
-  recordAudit({
+  await recordAudit({
     action: 'auth.password_reset_requested',
     entityType: 'email',
     context: auditContext(req),
@@ -139,7 +139,7 @@ authRouter.post('/reset-password', async (req, res) => {
   const data = parseBody(resetPasswordSchema, req.body)
   const userId = await resetPassword(data.token, data.password)
 
-  recordAudit({
+  await recordAudit({
     actorId: userId,
     action: 'auth.password_reset',
     entityType: 'user',

@@ -7,7 +7,7 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
 import { attachUser } from './auth.ts'
 import { config } from './config.ts'
-import { db, getOne, initDb } from './db.ts'
+import { getOne, initDb, transaction } from './db.ts'
 import { corsPolicy, errorHandler, originGuard, requestContext } from './http.ts'
 import { HttpError } from './lib.ts'
 import { authRouter } from './routes/auth.ts'
@@ -206,14 +206,14 @@ function apiLimiters() {
   }
 }
 
-function healthPayload() {
+async function healthPayload() {
   let database = false
   let writable = false
   try {
-    database = getOne<{ ok: number }>('SELECT 1 AS ok')?.ok === 1
+    database = (await getOne<{ ok: number }>('SELECT 1 AS ok'))?.ok === 1
     // A read-only or full disk still answers SELECT 1. Taking and releasing a
     // write lock proves sessions and users can actually be persisted.
-    db.exec('BEGIN IMMEDIATE; ROLLBACK;')
+    await transaction(async () => { await getOne('SELECT 1') })
     writable = true
   } catch {
     writable = false
@@ -232,8 +232,8 @@ function healthPayload() {
   }
 }
 
-export function createApp(): express.Express {
-  initDb()
+export async function createApp(): Promise<express.Express> {
+  await initDb()
 
   const app = express()
   app.set('trust proxy', config.trustProxy)
@@ -279,8 +279,8 @@ export function createApp(): express.Express {
     })
   })
 
-  app.get(['/api/health', '/api/health/ready'], (_req, res) => {
-    const payload = healthPayload()
+  app.get(['/api/health', '/api/health/ready'], async (_req, res) => {
+    const payload = await healthPayload()
     res.status(payload.ok ? 200 : 503).json(payload)
   })
 

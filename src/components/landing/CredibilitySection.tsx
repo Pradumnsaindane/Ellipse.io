@@ -1,24 +1,33 @@
-import { Circle, Hexagon, Layers, Sparkles, Square, Sun, ChevronRight } from 'lucide-react'
+import {
+  Bot,
+  BrainCircuit,
+  ChevronRight,
+  Compass,
+  HeartPulse,
+  Layers,
+  Leaf,
+  WalletCards,
+} from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { Button } from '@/components/ui/Button'
-import { Reveal } from '@/components/ui/Reveal'
-import { Stars } from '@/components/ui/Stars'
 import avatar1 from '@/assets/people/woman-1.jpg'
 import avatar2 from '@/assets/people/man-1.jpg'
 import avatar3 from '@/assets/people/woman-2.jpg'
+import { Button } from '@/components/ui/Button'
+import { Reveal } from '@/components/ui/Reveal'
+import { Stars } from '@/components/ui/Stars'
 
-const logos = [
-  { icon: Circle, name: 'Balance' },
-  { icon: Square, name: 'Summit' },
-  { icon: Sun, name: 'Horizon' },
-  { icon: Sparkles, name: 'Elevate' },
-  { icon: Hexagon, name: 'Pioneer' },
-  { icon: Layers, name: 'Legacy' },
+const sectors = [
+  { icon: BrainCircuit, name: 'AI & ML' },
+  { icon: Leaf, name: 'Climate' },
+  { icon: WalletCards, name: 'Fintech' },
+  { icon: HeartPulse, name: 'Health' },
+  { icon: Bot, name: 'Robotics' },
+  { icon: Layers, name: 'SaaS' },
 ]
 
 export function CredibilitySection() {
   return (
-    <section className="container-page pt-28">
+    <section className="container-page pt-24 sm:pt-32">
       <Reveal>
         <div className="rounded-[25px] bg-[#f4f4f5] p-7 sm:p-10 lg:p-14">
           <div className="grid items-center gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-14">
@@ -28,9 +37,11 @@ export function CredibilitySection() {
                 <span className="text-[11px] font-medium text-muted">Rated 4.9 of 5</span>
               </div>
               <h2 className="mt-4 max-w-[430px] text-[30px] font-semibold leading-[1.12] tracking-[-0.04em] sm:text-[38px]">
-                Bespoke Solutions for Users Across the Globe
+                Built for Founders and Investors Across the Globe
               </h2>
-              <p className="mt-4 text-[14px] text-muted">Trusted by over 2,000 leading companies</p>
+              <p className="mt-4 text-[14px] text-muted">
+                Connecting ambitious startup teams, backers, and operators worldwide
+              </p>
 
               <div className="mt-7 flex flex-wrap items-center gap-4">
                 <div className="flex -space-x-2.5">
@@ -38,12 +49,12 @@ export function CredibilitySection() {
                     <img
                       key={index}
                       src={src}
-                      alt={['Ellipse customer', 'Ellipse customer', 'Ellipse customer'][index]}
+                      alt={`Ellipse community member ${index + 1}`}
                       className="size-11 rounded-full border-[3px] border-[#f4f4f5] object-cover"
                     />
                   ))}
                 </div>
-                <Link to="/explore">
+                <Link to="/#pricing">
                   <Button size="sm" className="h-10 pl-4 pr-3">
                     Check Pricing
                     <ChevronRight className="size-3.5" />
@@ -53,17 +64,26 @@ export function CredibilitySection() {
             </div>
 
             <div className="rounded-[20px] bg-white p-6 shadow-[0_1px_0_rgba(9,9,11,0.02)] sm:p-8">
-              <p className="text-center text-[11px] font-medium text-muted">
-                Trusted by over 2,000 leading companies
+              <p className="inline-flex w-full items-center justify-center gap-1.5 text-center text-[11px] font-medium text-muted">
+                <Compass className="size-3.5 text-brand" />
+                Explore active startup categories
               </p>
-              <div className="mt-7 grid grid-cols-2 gap-x-6 gap-y-7 sm:grid-cols-3">
-                {logos.map((logo) => (
-                  <div key={logo.name} className="flex items-center justify-center gap-2">
-                    <logo.icon className="size-4 text-zinc-500" strokeWidth={2} aria-hidden="true" />
-                    <span className="text-[15px] font-semibold tracking-[-0.03em] text-zinc-600 sm:text-base">
-                      {logo.name}
+              <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-6 sm:grid-cols-3">
+                {sectors.map((sector) => (
+                  <Link
+                    key={sector.name}
+                    to={`/explore?category=${encodeURIComponent(sector.name)}`}
+                    className="group flex items-center justify-center gap-2 rounded-xl py-1.5 transition-colors hover:bg-panel/70"
+                  >
+                    <sector.icon
+                      className="size-4 text-zinc-500 transition-colors group-hover:text-brand"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <span className="text-[14px] font-semibold tracking-[-0.02em] text-zinc-700 group-hover:text-ink sm:text-[15px]">
+                      {sector.name}
                     </span>
-                  </div>
+                  </Link>
                 ))}
               </div>
             </div>

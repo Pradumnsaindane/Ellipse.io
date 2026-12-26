@@ -45,13 +45,13 @@ interface PendingFunding {
  * Creates a `pending` funding row for a Stripe checkout. The row has no
  * effect on `funded_cents` until the webhook settles it.
  */
-export function createPendingFunding(
+export async function createPendingFunding(
   startupId: string,
   investorId: string,
   amount: number,
   message: string | null,
-): PendingFunding {
-  const startup = getOne<{
+): Promise<PendingFunding> {
+  const startup = await getOne<{
     id: string
     slug: string
     name: string
@@ -69,7 +69,7 @@ export function createPendingFunding(
   const id = `fnd_${randomUUID()}`
   const now = nowIso()
   const amountCents = Math.round(amount * 100)
-  run(
+  await run(
     `INSERT INTO funding (id, startup_id, investor_id, amount_cents, message, status, provider, provider_ref, created_at)
      VALUES (?, ?, ?, ?, ?, 'pending', 'stripe', NULL, ?)`,
     [id, startup.id, investorId, amountCents, message, now],
@@ -124,7 +124,7 @@ export async function createStripeCheckout(
       { idempotencyKey: `funding:${pending.id}` },
     )
   } catch (error) {
-    run("UPDATE funding SET status = 'failed' WHERE id = ? AND status = 'pending'", [pending.id])
+    await run("UPDATE funding SET status = 'failed' WHERE id = ? AND status = 'pending'", [pending.id])
     log('error', 'stripe_checkout_failed', {
       fundingId: pending.id,
       error: error instanceof Error ? error.message : String(error),
@@ -137,10 +137,10 @@ export async function createStripeCheckout(
   }
 
   if (!session.url) {
-    run("UPDATE funding SET status = 'failed' WHERE id = ? AND status = 'pending'", [pending.id])
+    await run("UPDATE funding SET status = 'failed' WHERE id = ? AND status = 'pending'", [pending.id])
     throw new HttpError(502, 'PAYMENT_PROVIDER_UNAVAILABLE', 'Card payments are temporarily unavailable.')
   }
-  run('UPDATE funding SET provider_ref = ? WHERE id = ?', [session.id, pending.id])
+  await run('UPDATE funding SET provider_ref = ? WHERE id = ?', [session.id, pending.id])
   return { checkoutUrl: session.url, sessionId: session.id }
 }
 
@@ -168,8 +168,8 @@ export interface ProcessEventResult {
  * `payment_events` inside the same transaction that settles the funding
  * row, so a Stripe retry can never credit a startup twice.
  */
-export function processStripeEvent(event: Stripe.Event): ProcessEventResult {
-  if (getOne<{ id: string }>('SELECT id FROM payment_events WHERE id = ?', [event.id])) {
+export async function processStripeEvent(event: Stripe.Event): Promise<ProcessEventResult> {
+  if (await getOne<{ id: string }>('SELECT id FROM payment_events WHERE id = ?', [event.id])) {
     return { duplicate: true, settled: false, ignored: false }
   }
 
@@ -179,13 +179,18 @@ export function processStripeEvent(event: Stripe.Event): ProcessEventResult {
     | { startupId: string; investorId: string; amountCents: number; message: string | null }
     | undefined
 
-  transaction(() => {
-    run('INSERT INTO payment_events (id, type, funding_id, processed_at) VALUES (?, ?, ?, ?)', [
+  let duplicate = false
+  await transaction(async () => {
+    const inserted = await run('INSERT INTO payment_events (id, type, funding_id, processed_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING', [
       event.id,
       event.type,
       fundingIdFromEvent(event),
       nowIso(),
     ])
+    if (inserted.changes === 0) {
+      duplicate = true
+      return
+    }
 
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session
@@ -194,7 +199,7 @@ export function processStripeEvent(event: Stripe.Event): ProcessEventResult {
         ignored = true
         return
       }
-      const funding = getOne<{
+      const funding = await getOne<{
         id: string
         startup_id: string
         investor_id: string
@@ -215,11 +220,11 @@ export function processStripeEvent(event: Stripe.Event): ProcessEventResult {
         ignored = true
         return
       }
-      const updated = run("UPDATE funding SET status = 'settled' WHERE id = ? AND status = 'pending'", [
+      const updated = await run("UPDATE funding SET status = 'settled' WHERE id = ? AND status = 'pending'", [
         funding.id,
       ])
       if (Number(updated.changes) === 1) {
-        run('UPDATE startups SET funded_cents = funded_cents + ?, updated_at = ? WHERE id = ?', [
+        await run('UPDATE startups SET funded_cents = funded_cents + ?, updated_at = ? WHERE id = ?', [
           funding.amount_cents,
           nowIso(),
           funding.startup_id,
@@ -241,7 +246,7 @@ export function processStripeEvent(event: Stripe.Event): ProcessEventResult {
       const session = event.data.object as Stripe.Checkout.Session
       const fundingId = session.metadata?.funding_id
       if (fundingId) {
-        run("UPDATE funding SET status = 'expired' WHERE id = ? AND status = 'pending'", [fundingId])
+        await run("UPDATE funding SET status = 'expired' WHERE id = ? AND status = 'pending'", [fundingId])
       }
       ignored = true
       return
@@ -250,8 +255,10 @@ export function processStripeEvent(event: Stripe.Event): ProcessEventResult {
     ignored = true
   })
 
+  if (duplicate) return { duplicate: true, settled: false, ignored: false }
+
   if (settled && settledFunding) {
-    notifyFunding(
+    await notifyFunding(
       settledFunding.startupId,
       settledFunding.investorId,
       settledFunding.amountCents,

@@ -25,21 +25,21 @@ export interface IdempotentExecution<T> {
  * requests. A retry with the same key and body replays the original response
  * instead of writing a second row.
  */
-export function withIdempotency<T>(options: {
+export async function withIdempotency<T>(options: {
   userId: string
   scope: string
   key: string | undefined
   payload: unknown
-  execute: () => IdempotentExecution<T>
-}): IdempotentResult<T> {
+  execute: () => IdempotentExecution<T> | Promise<IdempotentExecution<T>>
+}): Promise<IdempotentResult<T>> {
   const { key } = options
   if (!key) {
-    const result = options.execute()
+    const result = await options.execute()
     return { ...result, replayed: false }
   }
 
   const requestHash = hashPayload(options.payload)
-  const existing = find(options.userId, options.scope, key)
+  const existing = await find(options.userId, options.scope, key)
   if (existing) {
     return replay(existing, requestHash)
   }
@@ -48,16 +48,16 @@ export function withIdempotency<T>(options: {
     // The key row, the business write, and the stored response commit together.
     // A crash can therefore never record a funding pledge without its response
     // (or leave a completed key pointing at a rolled-back pledge).
-    return transaction(() => {
-      run(
+    return await transaction(async () => {
+      await run(
         `INSERT INTO idempotency_keys
           (user_id, scope, key, request_hash, status, created_at)
          VALUES (?, ?, ?, ?, 'processing', ?)`,
         [options.userId, options.scope, key, requestHash, nowIso()],
       )
 
-      const result = options.execute()
-      run(
+      const result = await options.execute()
+      await run(
         `UPDATE idempotency_keys
          SET status = 'completed', response_status = ?, response_body = ?, completed_at = ?
          WHERE user_id = ? AND scope = ? AND key = ?`,
@@ -75,7 +75,7 @@ export function withIdempotency<T>(options: {
   } catch (error) {
     // A concurrent request may have inserted the same key first.
     if (isUniqueConstraint(error)) {
-      const raced = find(options.userId, options.scope, key)
+      const raced = await find(options.userId, options.scope, key)
       if (raced) return replay(raced, requestHash)
     }
     // Every other failure rolled back the key row, so a retry is allowed.
@@ -95,7 +95,7 @@ export function parseIdempotencyKey(value: string | undefined): string | undefin
   return value
 }
 
-function find(userId: string, scope: string, key: string): IdempotencyRow | undefined {
+async function find(userId: string, scope: string, key: string): Promise<IdempotencyRow | undefined> {
   return getOne<IdempotencyRow>(
     `SELECT request_hash, status, response_status, response_body
      FROM idempotency_keys WHERE user_id = ? AND scope = ? AND key = ?`,
@@ -137,5 +137,9 @@ function stableStringify(value: unknown): string {
 }
 
 function isUniqueConstraint(error: unknown): boolean {
-  return error instanceof Error && /UNIQUE constraint failed/i.test(error.message)
+  return (
+    error instanceof Error &&
+    (/UNIQUE constraint failed/i.test(error.message) ||
+      'code' in error && (error as Error & { code?: string }).code === '23505')
+  )
 }

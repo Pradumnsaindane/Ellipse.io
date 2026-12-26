@@ -459,7 +459,7 @@ function daysAgo(days: number): string {
 
 export async function seedIfEmpty(): Promise<boolean> {
   const count = Number(
-    getOne<{ total: number }>('SELECT COUNT(*) AS total FROM users')?.total ?? 0,
+    (await getOne<{ total: number }>('SELECT COUNT(*) AS total FROM users'))?.total ?? 0,
   )
   if (count > 0) return false
   await seedDatabase()
@@ -469,15 +469,15 @@ export async function seedIfEmpty(): Promise<boolean> {
 export async function seedDatabase(): Promise<void> {
   const passwordHash = await hashPassword('Password123!')
 
-  transaction(() => {
-    run('DELETE FROM help_requests')
-    run('DELETE FROM funding')
-    run('DELETE FROM startups')
-    run('DELETE FROM sessions')
-    run('DELETE FROM users')
+  await transaction(async () => {
+    await run('DELETE FROM help_requests')
+    await run('DELETE FROM funding')
+    await run('DELETE FROM startups')
+    await run('DELETE FROM sessions')
+    await run('DELETE FROM users')
 
     for (const user of users) {
-      run(
+      await run(
         `INSERT INTO users
            (id, name, email, password_hash, avatar_url, bio, role, created_at, email_verified_at)
          VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
@@ -495,7 +495,7 @@ export async function seedDatabase(): Promise<void> {
     }
 
     for (const startup of startups) {
-      run(
+      await run(
         `INSERT INTO startups (
           id, owner_id, name, slug, tagline, description, category, stage,
           location, website, logo_url, cover_url, pitch_deck_url, founded_year, team_size,
@@ -529,7 +529,7 @@ export async function seedDatabase(): Promise<void> {
     }
 
     for (const funding of fundings) {
-      run(
+      await run(
         `INSERT INTO funding (id, startup_id, investor_id, amount_cents, message, status, created_at)
          VALUES (?, ?, ?, ?, ?, 'committed', ?)`,
         [
@@ -547,11 +547,11 @@ export async function seedDatabase(): Promise<void> {
       const raised = fundings
         .filter((item) => item.startup === startup.id)
         .reduce((sum, item) => sum + Math.round(item.amount * 100), 0)
-      run('UPDATE startups SET funded_cents = ? WHERE id = ?', [raised, startup.id])
+      await run('UPDATE startups SET funded_cents = ? WHERE id = ?', [raised, startup.id])
     }
 
     for (const request of helpRequests) {
-      run(
+      await run(
         `INSERT INTO help_requests (id, startup_id, requester_id, kind, message, contact_email, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
         [
@@ -588,7 +588,7 @@ export async function runSeedCli(args: string[]): Promise<void> {
   }
 
   const { initDb } = await import('./db.ts')
-  initDb()
+  await initDb()
 
   if (force) {
     await seedDatabase()

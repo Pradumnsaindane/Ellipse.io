@@ -15,6 +15,9 @@ exitIfDestructiveRefused('db-reset')
 if (process.env.NODE_ENV === 'production') {
   process.env.ALLOW_EMPTY_PRODUCTION_DATABASE = 'true'
 }
+// This explicit maintenance CLI remains SQLite based for backup/recovery.
+// The HTTP service still requires DATABASE_URL and never falls back.
+process.env.ELLIPSE_SQLITE_ADMIN_MODE = 'true'
 
 const { config } = await import('../server/config.ts')
 

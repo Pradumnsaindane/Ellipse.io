@@ -6,27 +6,27 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * Keeps operational tables bounded. Runs hourly; each delete is indexed and
  * batched by time, so it never scans the full history.
  */
-export function runMaintenance(now = Date.now()): {
+export async function runMaintenance(now = Date.now()): Promise<{
   idempotency: number
   outbox: number
   audit: number
-} {
+}> {
   const idempotency = Number(
-    run('DELETE FROM idempotency_keys WHERE created_at < ?', [
+    (await run('DELETE FROM idempotency_keys WHERE created_at < ?', [
       new Date(now - 7 * DAY_MS).toISOString(),
-    ]).changes,
+    ])).changes,
   )
   const outbox = Number(
-    run(
+    (await run(
       `DELETE FROM notification_outbox
        WHERE status IN ('sent', 'skipped') AND created_at < ?`,
       [new Date(now - 30 * DAY_MS).toISOString()],
-    ).changes,
+    )).changes,
   )
   const audit = Number(
-    run('DELETE FROM audit_events WHERE created_at < ?', [
+    (await run('DELETE FROM audit_events WHERE created_at < ?', [
       new Date(now - 365 * DAY_MS).toISOString(),
-    ]).changes,
+    ])).changes,
   )
   return { idempotency, outbox, audit }
 }

@@ -70,10 +70,10 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-export function createSession(userId: string): { token: string; expiresAt: Date } {
+export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString('base64url')
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000)
-  run(
+  await run(
     'INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
     [hashToken(token), userId, expiresAt.toISOString(), nowIso()],
   )
@@ -100,14 +100,14 @@ export function clearSessionCookie(res: Response): void {
   })
 }
 
-export function destroySession(token: string | undefined): void {
+export async function destroySession(token: string | undefined): Promise<void> {
   if (!token) return
-  run('DELETE FROM sessions WHERE id = ?', [hashToken(token)])
+  await run('DELETE FROM sessions WHERE id = ?', [hashToken(token)])
 }
 
 /** Called on boot and hourly; keeps the sessions table bounded. */
-export function purgeExpiredSessions(): number {
-  const result = run('DELETE FROM sessions WHERE expires_at < ?', [nowIso()])
+export async function purgeExpiredSessions(): Promise<number> {
+  const result = await run('DELETE FROM sessions WHERE expires_at < ?', [nowIso()])
   return Number(result.changes)
 }
 
@@ -124,11 +124,11 @@ export function toAuthUser(row: UserRow): AuthUser {
   }
 }
 
-export function attachUser(req: Request, _res: Response, next: NextFunction): void {
+export async function attachUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
   req.user = null
   const token = req.cookies?.[SESSION_COOKIE] as string | undefined
   if (token) {
-    const row = getOne<SessionUserRow>(
+    const row = await getOne<SessionUserRow>(
       `SELECT u.*, s.id AS session_id, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ?`,
@@ -138,7 +138,7 @@ export function attachUser(req: Request, _res: Response, next: NextFunction): vo
       if (new Date(row.expires_at).getTime() > Date.now()) {
         req.user = toAuthUser(row)
       } else {
-        run('DELETE FROM sessions WHERE id = ?', [row.session_id])
+        await run('DELETE FROM sessions WHERE id = ?', [row.session_id])
       }
     }
   }
@@ -150,7 +150,7 @@ export function attachUser(req: Request, _res: Response, next: NextFunction): vo
     // Only the exact demo account is shared. Falling back to the first user
     // would silently expose a real founder's account if demo mode were
     // enabled by mistake.
-    const demo = getOne<UserRow>('SELECT * FROM users WHERE email = ?', [config.demoUserEmail])
+    const demo = await getOne<UserRow>('SELECT * FROM users WHERE email = ?', [config.demoUserEmail])
     if (demo) req.user = toAuthUser(demo)
   }
 

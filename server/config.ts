@@ -41,6 +41,8 @@ const envSchema = z.object({
   APP_ORIGINS: z.string().trim().optional(),
 
   DATABASE_PATH: z.string().trim().optional(),
+  DATABASE_URL: z.string().trim().url().or(z.literal('')).optional().transform((value) => value || undefined),
+  ELLIPSE_SQLITE_ADMIN_MODE: z.enum(['true', 'false']).optional(),
   UPLOAD_DIR: z.string().trim().optional(),
   ALLOW_EMPTY_PRODUCTION_DATABASE: z.enum(['true', 'false']).default('false'),
   // 0 is safe by default; set 1 only behind exactly one trusted reverse proxy.
@@ -91,6 +93,9 @@ if (!parsed.success) {
 }
 
 const env = parsed.data
+const sqliteAdminMode =
+  env.ELLIPSE_SQLITE_ADMIN_MODE === 'true' &&
+  /(?:^|[/\\])scripts[/\\](?:seed|reset-db)\.mjs$/.test(process.argv[1] ?? '')
 const isProduction = env.NODE_ENV === 'production'
 const demoMode = env.DEMO_MODE === 'true'
 
@@ -247,6 +252,9 @@ if (
 }
 
 if (isProduction) {
+  if (!env.DATABASE_URL && !sqliteAdminMode) {
+    throw new Error('DATABASE_URL is required in production. PostgreSQL is the production database; SQLite fallback is disabled.')
+  }
   if (env.ALLOW_EMPTY_PRODUCTION_DATABASE === 'true') {
     console.warn(
       'ALLOW_EMPTY_PRODUCTION_DATABASE=true: production may initialize an empty SQLite database. Unset this after an intentional first-time bootstrap.',
@@ -322,6 +330,10 @@ export const config = Object.freeze({
     projectRoot,
     env.DATABASE_PATH ?? (isProduction ? '/var/data/ellipse.db' : 'server/data/ellipse.db'),
   ),
+  databaseDriver: sqliteAdminMode
+    ? 'sqlite'
+    : (isProduction || Boolean(env.DATABASE_URL) ? 'postgres' : 'sqlite'),
+  databaseUrl: env.DATABASE_URL,
   uploadsDir: resolve(projectRoot, env.UPLOAD_DIR ?? 'server/uploads'),
   allowEmptyProductionDatabase: env.ALLOW_EMPTY_PRODUCTION_DATABASE === 'true',
   seedDemoData,

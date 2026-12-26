@@ -9,6 +9,9 @@
 import { exitIfDestructiveRefused } from '../server/destructive-guard.ts'
 
 const args = process.argv.slice(2)
+// This CLI is the explicit SQLite maintenance path retained for backup and
+// recovery workflows. The HTTP application never enables this override.
+process.env.ELLIPSE_SQLITE_ADMIN_MODE = 'true'
 if (args.includes('--force')) {
   exitIfDestructiveRefused('seed-force')
   if (process.env.NODE_ENV === 'production') {

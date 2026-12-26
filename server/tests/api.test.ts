@@ -30,7 +30,7 @@ const { createApp } = await import('../app.ts')
 const { db } = await import('../db.ts')
 const { config } = await import('../config.ts')
 
-const app = createApp()
+const app = await createApp()
 const server = app.listen(0, '127.0.0.1')
 await new Promise<void>((resolve, reject) => {
   server.once('listening', resolve)

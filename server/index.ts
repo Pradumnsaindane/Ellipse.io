@@ -3,6 +3,7 @@ import { purgeExpiredSessions } from './auth.ts'
 import { createApp } from './app.ts'
 import { config } from './config.ts'
 import { db } from './db.ts'
+import { closePostgresDb } from './postgres-db.ts'
 import { log } from './logger.ts'
 import { captureException, flushMonitoring } from './monitoring.ts'
 import { seedIfEmpty } from './seed.ts'
@@ -10,24 +11,24 @@ import { purgeExpiredAuthTokens } from './services/auth-service.ts'
 import { runMaintenance } from './services/maintenance-service.ts'
 import { startOutboxWorker } from './services/notification-service.ts'
 
-const app = createApp()
+const app = await createApp()
 
 log('info', 'security_config', {
   allowedOrigins: config.allowedOrigins,
   trustProxy: config.trustProxy,
   authMode: config.demoMode ? 'demo' : 'accounts',
-  databasePath: config.databasePath,
+  database: config.databaseDriver,
 })
 
 if (config.seedDemoData && (await seedIfEmpty())) {
   log('info', 'demo_data_seeded')
 }
 
-const purgedSessions = purgeExpiredSessions()
+const purgedSessions = await purgeExpiredSessions()
 if (purgedSessions > 0) {
   log('info', 'expired_sessions_purged', { count: purgedSessions })
 }
-const purgedTokens = purgeExpiredAuthTokens()
+const purgedTokens = await purgeExpiredAuthTokens()
 if (purgedTokens > 0) {
   log('info', 'expired_auth_tokens_purged', { count: purgedTokens })
 }
@@ -44,17 +45,17 @@ server.keepAliveTimeout = 65_000
 server.headersTimeout = 66_000
 
 const maintenance = setInterval(
-  () => {
+  async () => {
     try {
-      const removed = purgeExpiredSessions()
+      const removed = await purgeExpiredSessions()
       if (removed > 0) {
         log('info', 'expired_sessions_purged', { count: removed })
       }
-      const expiredTokens = purgeExpiredAuthTokens()
+      const expiredTokens = await purgeExpiredAuthTokens()
       if (expiredTokens > 0) {
         log('info', 'expired_auth_tokens_purged', { count: expiredTokens })
       }
-      const purged = runMaintenance()
+      const purged = await runMaintenance()
       const total = purged.idempotency + purged.outbox + purged.audit
       if (total > 0) {
         log('info', 'operational_rows_purged', purged)
@@ -83,11 +84,7 @@ function shutdown(signal: string, exitCode = 0): void {
   const forceExit = setTimeout(() => {
     log('warn', 'shutdown_forced', { signal })
     server.closeAllConnections()
-    try {
-      db.close()
-    } catch {
-      // Already closed.
-    }
+    void closeDatabase()
     process.exit(1)
   }, 10_000)
   forceExit.unref()
@@ -98,16 +95,16 @@ function shutdown(signal: string, exitCode = 0): void {
       log('error', 'server_close_failed', { error: error.message })
       exitCode = 1
     }
-    try {
-      db.close()
-    } catch {
-      // Already closed.
-    }
-    void flushMonitoring().finally(() => {
+    void closeDatabase().finally(() => flushMonitoring()).finally(() => {
       log('info', 'shutdown_complete', { signal })
       process.exit(exitCode)
     })
   })
+}
+
+async function closeDatabase(): Promise<void> {
+  if (config.databaseDriver === 'postgres') await closePostgresDb()
+  else db.close()
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'))
