@@ -92,6 +92,7 @@ export function TestimonialsSection() {
               src={portrait}
               alt="Portrait of Lena Ortiz, an investor in the Ellipse ecosystem"
               loading="lazy"
+              data-gsap-media
               className="size-full object-cover object-[center_22%]"
             />
             <div className="absolute inset-0 bg-linear-to-t from-[#0b1f2a]/95 via-[#0b1f2a]/45 to-transparent" />

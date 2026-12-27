@@ -1,6 +1,10 @@
-import { motion, useReducedMotion } from 'motion/react'
-import type { ReactNode } from 'react'
+import gsap from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { useReducedMotion } from 'motion/react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+
+gsap.registerPlugin(ScrollTrigger)
 
 export function Reveal({
   children,
@@ -14,24 +18,57 @@ export function Reveal({
   y?: number
 }) {
   const reduced = useReducedMotion()
+  const scopeRef = useRef<HTMLDivElement>(null)
 
-  if (reduced) {
-    return <div className={className}>{children}</div>
-  }
+  useLayoutEffect(() => {
+    const element = scopeRef.current
+    if (!element || reduced) return
+
+    const context = gsap.context(() => {
+      gsap.fromTo(
+        element,
+        { autoAlpha: 0, y: y + 6 },
+        {
+          autoAlpha: 1,
+          y: 0,
+          duration: 0.72,
+          delay: delay / 1000,
+          ease: 'power3.out',
+          clearProps: 'transform,visibility',
+          scrollTrigger: {
+            trigger: element,
+            start: 'top 86%',
+            once: true,
+            fastScrollEnd: true,
+          },
+        },
+      )
+
+      element.querySelectorAll<HTMLElement>('[data-gsap-media]').forEach((item) => {
+        gsap.fromTo(
+          item,
+          { scale: 1.06, yPercent: 2 },
+          {
+            scale: 1,
+            yPercent: -2,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: element,
+              start: 'top bottom',
+              end: 'bottom top',
+              scrub: 0.6,
+            },
+          },
+        )
+      })
+    }, element)
+
+    return () => context.revert()
+  }, [delay, reduced, y])
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '-48px' }}
-      transition={{
-        duration: 0.65,
-        delay: delay / 1000,
-        ease: [0.16, 1, 0.3, 1],
-      }}
-      className={cn(className)}
-    >
+    <div ref={scopeRef} className={cn(className)}>
       {children}
-    </motion.div>
+    </div>
   )
 }

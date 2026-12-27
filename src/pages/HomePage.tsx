@@ -1,14 +1,14 @@
-import { AiToolsSection } from '@/components/landing/AiToolsSection'
 import { BentoSection } from '@/components/landing/BentoSection'
-import { CtaSection } from '@/components/landing/CtaSection'
+import { CarouselSection } from '@/components/landing/CarouselSection'
+import { CredibilitySection } from '@/components/landing/CredibilitySection'
+import { DownloadSection } from '@/components/landing/DownloadSection'
 import { EcosystemSection } from '@/components/landing/EcosystemSection'
+import { FeatureStories } from '@/components/landing/FeatureStories'
 import { FaqSection } from '@/components/landing/FaqSection'
 import { HeroSection } from '@/components/landing/HeroSection'
-import { HowItWorksSection } from '@/components/landing/HowItWorksSection'
-import { InvestorSection } from '@/components/landing/InvestorSection'
-import { MediaShowcaseSection } from '@/components/landing/MediaShowcaseSection'
+import { LatestUpdatesSection } from '@/components/landing/LatestUpdatesSection'
 import { PricingSection } from '@/components/landing/PricingSection'
-import { ProductTourSection } from '@/components/landing/ProductTourSection'
+import { SmartToolsSection } from '@/components/landing/SmartToolsSection'
 import { TestimonialsSection } from '@/components/landing/TestimonialsSection'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { SiteHeader } from '@/components/layout/SiteHeader'
@@ -24,15 +24,15 @@ export default function HomePage() {
         <HeroSection />
         <EcosystemSection />
         <BentoSection />
-        <HowItWorksSection />
-        <ProductTourSection />
-        <MediaShowcaseSection />
-        <InvestorSection />
+        <FeatureStories />
+        <CredibilitySection />
+        <CarouselSection />
+        <SmartToolsSection />
         <PricingSection />
         <FaqSection />
         <TestimonialsSection />
-        <AiToolsSection />
-        <CtaSection />
+        <LatestUpdatesSection />
+        <DownloadSection />
       </main>
       <SiteFooter />
     </div>

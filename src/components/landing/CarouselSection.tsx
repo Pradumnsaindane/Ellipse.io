@@ -90,7 +90,7 @@ export function CarouselSection() {
         </p>
       </Reveal>
 
-      <div className="relative mt-11">
+      <Reveal className="relative mt-11">
         <div
           ref={trackRef}
           onScroll={handleScroll}
@@ -110,6 +110,7 @@ export function CarouselSection() {
                 src={slide.src}
                 alt={slide.alt}
                 loading={index === 0 ? 'eager' : 'lazy'}
+                data-gsap-media
                 className="size-full object-cover"
               />
               {slide.overlay ? (
@@ -160,7 +161,7 @@ export function CarouselSection() {
             <ChevronRight className="size-4" />
           </button>
         </div>
-      </div>
+      </Reveal>
     </section>
   )
 }
