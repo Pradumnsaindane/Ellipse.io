@@ -12,8 +12,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import gsap from 'gsap'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/ui/Avatar'
@@ -51,6 +52,7 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
   const [scrolled, setScrolled] = useState(false)
   const pagesRef = useRef<HTMLDivElement>(null)
   const userRef = useRef<HTMLDivElement>(null)
+  const headerAuraRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -66,6 +68,29 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
+
+  useLayoutEffect(() => {
+    const aura = headerAuraRef.current
+    if (!aura || variant !== 'landing') return
+
+    gsap.killTweensOf(aura)
+    if (scrolled && !reduced) {
+      gsap.fromTo(aura, { autoAlpha: 0, xPercent: -32 }, { autoAlpha: 1, duration: 0.35, ease: 'power2.out' })
+      gsap.to(aura, {
+        xPercent: 42,
+        yPercent: 10,
+        duration: 3.8,
+        repeat: -1,
+        yoyo: true,
+        ease: 'sine.inOut',
+        delay: 0.2,
+      })
+      return () => gsap.killTweensOf(aura)
+    }
+
+    gsap.to(aura, { autoAlpha: 0, duration: 0.25, ease: 'power1.out' })
+    return () => gsap.killTweensOf(aura)
+  }, [reduced, scrolled, variant])
 
   useEffect(() => {
     const handleClick = (event: MouseEvent) => {
@@ -126,17 +151,26 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
       <div className={variant === 'app' ? 'border-b border-line bg-white/92 backdrop-blur-xl' : 'container-page'}>
         <div
           className={cn(
-            'flex items-center justify-between gap-4 transition-all duration-300',
+            'transition-[height,border-color,box-shadow] duration-300',
             variant === 'landing'
               ? cn(
-                  'h-[62px] rounded-full border bg-white/90 px-3 backdrop-blur-xl sm:px-4',
+                  'relative isolate rounded-full border bg-white/90 px-3 backdrop-blur-xl sm:px-4',
                   scrolled
-                    ? 'border-line shadow-[0_14px_38px_-22px_rgba(9,9,11,0.34)]'
-                    : 'border-black/[0.06] shadow-[0_10px_32px_-24px_rgba(9,9,11,0.22)]',
+                    ? 'h-[54px] border-line shadow-[0_14px_38px_-22px_rgba(9,9,11,0.34)]'
+                    : 'h-[62px] border-black/[0.06] shadow-[0_10px_32px_-24px_rgba(9,9,11,0.22)]',
                 )
               : 'container-page h-[66px]',
           )}
         >
+          {variant === 'landing' ? (
+            <span className="pointer-events-none absolute inset-0 overflow-hidden rounded-full" aria-hidden="true">
+              <span
+                ref={headerAuraRef}
+                className="absolute -left-1/4 -top-[95%] h-[290%] w-[55%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(11,107,122,0.20),rgba(102,165,182,0.12)_36%,rgba(244,184,96,0.11)_58%,transparent_76%)] blur-xl opacity-0"
+              />
+            </span>
+          ) : null}
+          <div className="relative z-10 flex h-full w-full items-center justify-between gap-4">
           <Logo onClick={() => setMobileOpen(false)} />
 
           <nav aria-label="Primary" className="hidden items-center gap-0.5 lg:flex">
@@ -287,6 +321,7 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
             >
               {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
+          </div>
           </div>
         </div>
       </div>

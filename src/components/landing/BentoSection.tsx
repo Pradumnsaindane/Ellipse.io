@@ -13,6 +13,7 @@ import {
   Leaf,
   MonitorSmartphone,
   Package,
+  Pause,
   Play,
   Rocket,
   Settings2,
@@ -23,7 +24,8 @@ import {
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import gsap from 'gsap'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import br from '@/assets/flags/br.png'
 import ch from '@/assets/flags/ch.png'
@@ -95,6 +97,35 @@ const categories = [
 export function BentoSection() {
   const reduced = useReducedMotion()
   const [reportOpen, setReportOpen] = useState(false)
+  const [reportPlaying, setReportPlaying] = useState(true)
+  const reportPreviewRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const preview = reportPreviewRef.current
+    if (!preview || !reportPlaying || reduced) return
+
+    const bars = preview.querySelectorAll<HTMLElement>('[data-report-bar]')
+    const timeline = gsap.timeline({ repeat: -1, repeatDelay: 0.24, yoyo: true })
+    timeline.to(
+      bars,
+      {
+        scaleY: () => gsap.utils.random(0.78, 1.12),
+        duration: 0.7,
+        ease: 'sine.inOut',
+        stagger: { each: 0.08, from: 'random' },
+      },
+      0,
+    )
+    timeline.to(
+      preview.querySelector('[data-report-sheen]'),
+      { xPercent: 180, duration: 2.1, ease: 'sine.inOut' },
+      0,
+    )
+
+    return () => {
+      timeline.kill()
+    }
+  }, [reduced, reportPlaying])
 
   return (
     <section id="features" className="container-page scroll-mt-28 pt-24 sm:pt-32">
@@ -185,21 +216,20 @@ export function BentoSection() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-4 gap-2.5 self-center sm:grid-cols-3 sm:gap-3">
-                {integrations.map((item, index) => (
-                  <motion.span
+              <div
+                data-gsap-stagger
+                className="grid w-full max-w-[228px] grid-cols-3 gap-2.5 self-center sm:w-auto sm:gap-3"
+              >
+                {integrations.map((item) => (
+                  <span
                     key={item.label}
                     title={item.label}
-                    initial={reduced ? false : { opacity: 0, scale: 0.9 }}
-                    whileInView={{ opacity: item.faded ? 0.35 : 1, scale: 1 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.35, delay: index * 0.025 }}
-                    className={`grid size-11 place-items-center rounded-[14px] border border-line bg-white shadow-[0_1px_4px_rgba(9,9,11,0.04)] transition-transform duration-200 hover:-translate-y-0.5 sm:size-12 ${
+                    className={`grid size-10 place-items-center rounded-[14px] border border-line bg-white shadow-[0_1px_4px_rgba(9,9,11,0.04)] transition-transform duration-200 hover:-translate-y-0.5 sm:size-12 ${
                       item.faded ? 'opacity-35' : ''
                     }`}
                   >
-                    <item.icon className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
-                  </motion.span>
+                    <item.icon className="size-[17px] sm:size-[18px]" strokeWidth={1.5} aria-hidden="true" />
+                  </span>
                 ))}
               </div>
             </div>
@@ -277,27 +307,46 @@ export function BentoSection() {
                 </span>
               </div>
 
-              <div className="relative flex h-[190px] flex-1 items-center justify-center overflow-hidden rounded-[15px] bg-linear-to-br from-zinc-200 via-zinc-300 to-zinc-500 p-5 sm:h-[240px]">
+              <div
+                ref={reportPreviewRef}
+                className="relative flex h-[190px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[15px] bg-linear-to-br from-zinc-200 via-zinc-300 to-zinc-500 p-5 sm:h-[240px]"
+              >
                 <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(255,255,255,0.45),transparent_65%)]" />
-                <div className="pointer-events-none flex w-full max-w-[220px] items-end gap-1.5 opacity-35">
+                <div
+                  data-report-sheen
+                  className="pointer-events-none absolute -left-1/2 top-0 h-full w-1/2 -skew-x-12 bg-linear-to-r from-transparent via-white/25 to-transparent"
+                />
+                <div className="pointer-events-none absolute inset-x-5 bottom-5 flex h-24 items-end gap-1.5 opacity-50 sm:inset-x-8 sm:bottom-7">
                   {[24, 42, 34, 58, 49, 76, 68, 92].map((bar, index) => (
-                    <motion.span
+                    <span
                       key={index}
-                      initial={reduced ? { height: `${bar}%` } : { height: 0 }}
-                      whileInView={{ height: `${bar}%` }}
-                      viewport={{ once: true }}
-                      transition={{ duration: 0.5, delay: index * 0.04 }}
-                      className="h-24 flex-1 rounded-t-[4px] bg-ink"
+                      data-report-bar
+                      className="flex-1 origin-bottom rounded-t-[4px] bg-ink"
+                      style={{ height: `${bar}%` }}
                     />
                   ))}
                 </div>
                 <button
                   type="button"
-                  onClick={() => setReportOpen(true)}
-                  aria-label="Play the Automated Reporting preview"
+                  onClick={() => setReportPlaying((playing) => !playing)}
+                  aria-label={reportPlaying ? 'Pause the Automated Reporting preview' : 'Play the Automated Reporting preview'}
                   className="absolute left-1/2 top-1/2 grid size-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white text-ink shadow-xl transition-transform hover:scale-105"
                 >
-                  <Play className="ml-0.5 size-5 fill-ink" strokeWidth={1} />
+                  {reportPlaying ? (
+                    <Pause className="size-5 fill-ink" strokeWidth={1} />
+                  ) : (
+                    <Play className="ml-0.5 size-5 fill-ink" strokeWidth={1} />
+                  )}
+                </button>
+                <span className="absolute left-4 top-4 rounded-full border border-white/50 bg-white/55 px-2.5 py-1 text-[9px] font-semibold text-zinc-800 backdrop-blur-sm">
+                  LIVE FUNDING MOMENTUM
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(true)}
+                  className="absolute bottom-3 right-3 rounded-full bg-zinc-900/75 px-3 py-1.5 text-[9px] font-semibold text-white backdrop-blur-sm transition-colors hover:bg-zinc-900"
+                >
+                  Preview report
                 </button>
               </div>
             </div>
