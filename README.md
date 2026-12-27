@@ -1,17 +1,35 @@
 # Ellipse
 
-**The home for ambitious startups.** Ellipse is a full-stack startup platform: founders publish a company profile, visitors discover and explore it, backers record funding commitments, and operators offer help through structured requests. The marketing homepage is a faithful, responsive recreation of the supplied Apprise reference, rebuilt for the Ellipse brand.
+**The home for ambitious startups.** Ellipse is a full-stack platform where founders publish company profiles, investors discover teams and record funding commitments, and operators offer help through structured requests.
+
+**Live application:** [ellipse-io.vercel.app](https://ellipse-io.vercel.app/)
+
+## Project overview
+
+Ellipse brings startup discovery and founder operations into one product. A founder can create a profile, publish it, track funding activity, and manage incoming help offers. Investors can browse startups and record commitments. The dashboard brings those workflows together with analytics and account tools.
+
+### Highlights for hiring teams
+
+- Built a full-stack product with a React and TypeScript frontend, Express API, and PostgreSQL production database.
+- Implemented authentication, email verification and recovery, owner-scoped startup editing, upload validation, and role-aware workflows.
+- Made funding and help-request writes transactional and idempotent, with audit events and a durable notification outbox.
+- Migrated and verified 86 existing SQLite records in PostgreSQL using additive schema migrations and guarded import tooling.
+- Designed a responsive landing experience with GSAP and ScrollTrigger motion, accessible controls, and reduced-motion support.
+- Verified the project with a production build, linting, and 76 unit/integration tests.
+
+### Technology
 
 - **Frontend:** React 19, React Router 7, Vite 8, TypeScript 7, Tailwind CSS 4, Lucide icons, Sonner toasts
-- **Backend:** Node.js 24, Express 5, built-in `node:sqlite`, Zod validation, Helmet, rate limiting, Multer uploads
+- **Backend:** Node.js 24, Express 5, PostgreSQL (`pg`), SQLite for local development/tests, Zod validation, Helmet, rate limiting, Multer uploads
 - **Auth:** HttpOnly cookie sessions, scrypt password hashing, SHA-256 session tokens
-- **Design:** Bricolage Grotesque headings + Inter body copy, 1200px editorial grid, responsive at 390 / 810 / 1200+
+- **Motion:** GSAP + ScrollTrigger and Motion, with reduced-motion support
+- **Design:** Bricolage Grotesque headings + Inter body copy, responsive layouts for mobile, tablet, and desktop
 
 ---
 
 ## Quick start
 
-Requirements: **Node.js 24.22+** (the API uses the built-in `node:sqlite` module) and npm 11+.
+Requirements: **Node.js 24+** and npm 11+.
 
 ```bash
 cp .env.example .env   # optional in development; no third-party keys required
@@ -26,22 +44,7 @@ npm run dev
 
 Vite proxies `/api` and `/uploads` to the API, so the frontend runs from a single origin in development. The API validates its environment at boot and refuses to start with an invalid configuration.
 
-### Demo accounts
-
-All seeded accounts use the password **`Password123!`**.
-
-| Email | Founder | Startup |
-| --- | --- | --- |
-| `jay@ellipse.dev` | jay saindane | Ellipse |
-| `[EMAIL_ADDRESS]` | pradumn saindane |  Ellipse.io|
-| `[EMAIL_ADDRESS]` | Lena Ortiz | PulseCare |
-| `[EMAIL_ADDRESS]` | Sam Rivera | Orbit Robotics |
-| `[EMAIL_ADDRESS]` | Noor Haddad | Craftly |
-
-Seeded accounts are marked email-verified so every flow works immediately. The
-login page shows a one-click prefill only in local development; production
-builds require real credentials. New accounts can be created from `/signup` and
-must confirm their email before publishing, funding, or requesting help.
+Local development and tests use SQLite by default. Setting `DATABASE_URL` selects PostgreSQL. Production requires `DATABASE_URL`, initializes and checks PostgreSQL before listening, and never silently falls back to SQLite. The SQLite backup, recovery, and explicit migration scripts remain available for maintenance.
 
 ### Demo mode
 
@@ -71,7 +74,8 @@ authentication.
 | `npm run db:seed` | Initialize the schema; seed demo data only when empty and demo seeding is enabled (never in production) |
 | `npm run db:seed:force` | Wipe users, startups, funding, and help requests, then reseed (**destructive** — see below) |
 | `npm run db:reset` | Delete the file at the configured `DATABASE_PATH` and recreate it (**destructive** — see below) |
-| `npm test` | Run the API integration suite against an isolated SQLite database |
+| `node scripts/migrate-sqlite-to-postgres.mjs` | Import a selected SQLite database into PostgreSQL and verify imported rows (run only for a planned migration) |
+| `npm test` | Run the unit and integration suite against isolated test data |
 | `npm run lint` | Run Oxlint |
 
 > **Destructive commands:** `db:seed:force` and `db:reset` delete real data
@@ -94,7 +98,8 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `HOST` | `127.0.0.1` in dev, `0.0.0.0` in prod | Bind address; keeps dev off the LAN |
 | `APP_ORIGIN` | `http://localhost:5173` | Public origin used by CORS-style mutation checks and email links |
 | `APP_ORIGINS` | — | Extra comma-separated origins (www, previews) |
-| `DATABASE_PATH` | `server/data/ellipse.db` | SQLite file (absolute path on a persistent volume in production) |
+| `DATABASE_URL` | — | PostgreSQL connection string; required in production; selects PostgreSQL when set locally |
+| `DATABASE_PATH` | `server/data/ellipse.db` | SQLite file path for local development, tests, and explicit SQLite maintenance scripts |
 | `UPLOAD_DIR` | `server/uploads` | Local upload directory |
 | `TRUST_PROXY` | `0` | Hop count; set `1` behind exactly one trusted proxy |
 | `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Production refuses `true` |
@@ -106,7 +111,7 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `SENTRY_DSN` / `VITE_SENTRY_DSN` | — | Server and browser error reporting (GlitchTip or Sentry) |
 | `TURNSTILE_SECRET_KEY` / `VITE_TURNSTILE_SITE_KEY` | — | CAPTCHA on auth, funding, and help forms |
 
-`APP_ORIGIN` is required when `NODE_ENV=production`, so a deployed instance cannot silently accept cross-site mutations.
+`APP_ORIGIN` and `DATABASE_URL` are required when `NODE_ENV=production`, so the deployed API has a defined origin policy and cannot silently switch to SQLite.
 
 ### Third-party keys
 
@@ -142,14 +147,14 @@ Each published startup has a full profile at `/startups/:slug`:
 `/publish` is a five-step form covering the basics, the story, funding, brand assets, and visibility. It supports:
 
 - Draft vs. published states, with drafts returned to the dashboard
-- Cover image, logo, and PDF pitch-deck uploads (PNG / JPG / WebP / PDF, up to 8 MB)
+- Cover image, logo, and PDF pitch-deck uploads (PNG / JPG / WebP / PDF, 5 MB by default and configurable)
 - A live profile preview, publishing checklist, and saved progress
 - Edit and delete flows from `/dashboard` and `/startups/:slug/edit`
 
 ### Accounts and recovery
 
 - `/signup` creates an account, signs it in, and emails a 24-hour verification link
-- Unverified accounts can browse and edit their profile; publishing, funding, and help return `403 EMAIL_NOT_VERIFIED`
+- Verification enforcement is enabled by default and can be configured; when enabled, unverified users can browse and edit, while publishing, funding, and help require a verified address
 - A persistent banner and `/verify-email` page resend verification without losing the session
 - `/forgot-password` sends a 30-minute, single-use reset link; unknown addresses get the same response
 - `/reset-password` sets a new password, verifies the address, and signs out every existing session
@@ -163,15 +168,15 @@ Each published startup has a full profile at `/startups/:slug`:
 
 ### Landing page
 
-The homepage follows the reference structure in order: navigation, hero with phone showcase, awards, bento grid, three alternating feature stories, credibility panel, media carousel, smart tools, pricing, FAQ, testimonials, latest updates, download banner, footer, and the oversized “Create Apps / Wow” ticker. Interactions include the mobile menu, FAQ accordion, carousel controls, and anchor navigation.
+The responsive homepage includes a phone showcase, startup ecosystem, feature grid, product stories, media carousel, pricing, FAQ, testimonials, and latest updates. Interactions include the mobile menu, FAQ accordion, carousel controls, and anchor navigation. GSAP and ScrollTrigger drive scroll reveals and ambient motion, with reduced-motion support.
 
-Also included: `/blog` with readable essay modals, a polite 404, accessible focus states, reduced-motion support, and responsive layouts verified at 390px, 810px, and 1200px.
+Also included: `/blog` with readable essay modals, a polite 404, and accessible focus states.
 
 ---
 
 ## Architecture
 
-For a component-by-component mapping of the UI to endpoints, services, database writes, and state transitions, see **[docs/BACKEND-DESIGN.md](docs/BACKEND-DESIGN.md)**. For production hosting, persistent-disk requirements, Docker, and login troubleshooting, see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
+For a component-by-component mapping of the UI to endpoints, services, database writes, and state transitions, see **[docs/BACKEND-DESIGN.md](docs/BACKEND-DESIGN.md)**. For hosting, database configuration, Docker, and login troubleshooting, see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 ```
 src/
@@ -191,7 +196,9 @@ server/
   config.ts       Environment parsing + validation (Zod), origin allowlist
   http.ts         Request ids, structured access logs, origin guard, error mapper
   logger.ts       JSON logs in production, readable logs in development
-  db.ts           Versioned migrations, prepared helpers, WAL transactions
+  db.ts           Async database abstraction; SQLite development/test support
+  postgres-db.ts  PostgreSQL pool, async queries, nested transactions, after-commit tasks
+  postgres-migrations.ts  Additive PostgreSQL schema migrations
   auth.ts         Sessions, scrypt hashing, auth middleware, session purge
   routes/         Thin controllers: auth, startups, dashboard, uploads
   services/       Domain logic, idempotency, audit, email outbox, storage, payments, Turnstile
@@ -199,7 +206,7 @@ server/
   tests/          HTTP + integration unit suite (node:test)
   seed.ts         Deterministic demo data
   uploads/        Local upload fallback (gitignored)
-  data/           SQLite database (gitignored)
+  data/           Local SQLite database (gitignored)
 ```
 
 ### Data model
@@ -218,6 +225,8 @@ server/
 | `schema_migrations` | Applied migration ids for safe additive deploys |
 
 Money is stored in integer cents. Funding inserts and the startup total update happen in one transaction. Indexes cover status/date feeds, category, owner, funded totals, and both funding/help lookup paths. Migrations are additive and run automatically at boot, so an existing database upgrades in place.
+
+The application uses asynchronous database helpers. PostgreSQL is required in production; SQLite is retained for local development, tests, and explicit maintenance tooling. Production startup checks PostgreSQL and applies pending additive migrations before the HTTP server listens.
 
 ### API
 
@@ -253,7 +262,7 @@ Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the sa
 - HttpOnly, SameSite=Lax cookies; `Secure` automatically enabled when `NODE_ENV=production`
 - `__Host-` session cookie prefix in production, blocking sibling-subdomain cookie injection
 - scrypt password hashing with per-user salts, timing-safe comparison, and a dummy hash so unregistered emails take the same time as wrong passwords
-- Email verification with hashed, single-use, expiring tokens; publishing, funding, and help require a verified address
+- Email verification with hashed, single-use, expiring tokens; publishing, funding, and help are gated when verification enforcement is enabled (the default)
 - Password reset with hashed, single-use, 30-minute tokens; a reset revokes every session and verifies the address
 - Session rotation on login, server-side revocation on logout, hourly purge of expired sessions and auth tokens
 - Per-IP and per-account login throttles; registration, recovery, resend, upload, funding, and help limits
@@ -262,7 +271,7 @@ Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the sa
 - Origin allowlist on every unsafe method, closing the CSRF gap left by SameSite=Lax
 - Global API rate limit plus a stricter auth limiter; reads of `/auth/me` are exempt
 - Ownership checks on update, delete, and draft access
-- Upload MIME allowlist, magic-byte content checks, an 8 MB limit, a per-account request cap, and a 100 MB/hour byte budget; PDFs are served as attachments
+- Upload MIME allowlist, magic-byte content checks, a configurable 5 MB default limit, a per-account request cap, and a 100 MB/hour byte budget; PDFs are served as attachments
 - Supabase Storage uploads (private bucket) only after validation, date-prefixed keys, short-lived signed URLs, owner-only deletion, local-disk fallback for development
 - Turnstile CAPTCHA on registration, login, funding, and help; verification fails closed during a provider outage
 - GlitchTip/Sentry (Sentry-compatible) captures unexpected 5xx errors with a request id, scrubbing request bodies, cookies, and credentials
@@ -271,19 +280,15 @@ Send `Idempotency-Key: <uuid>` on funding and help requests. A retry with the sa
 
 ---
 
-## Scaling to millions of users
+## Engineering roadmap
 
-The repository runs on a single Node process with SQLite so it is easy to start and demo. The code is deliberately shaped so the scale path is an infrastructure migration, not a rewrite:
+The current system is a working product deployment backed by PostgreSQL, with SQLite retained for local development and tests. The next scale improvements are:
 
-1. **Stateless web tier** — the Express API keeps no in-process state beyond SQLite. Move sessions to Redis, run N containers behind a load balancer, and enable autoscaling on CPU/RPS.
-2. **PostgreSQL** — replace `node:sqlite` with Postgres (pgBouncer in transaction mode). The existing schema and indexes translate directly; add read replicas for explore/profile traffic and route writes to the primary.
-3. **Keyset pagination + search** — switch `/api/startups` from `LIMIT/OFFSET` to cursor pagination and add a dedicated search service (Typesense, Meilisearch, or OpenSearch) for full-text and faceted discovery.
-4. **Caching** — Redis for session lookups, category counts, homepage strips, and short-lived explore feeds. Add HTTP cache headers / a CDN for public profiles and marketing pages.
-5. **Media** — Supabase Storage with signed URLs for private files is wired. Next: image transformations at the edge and a lifecycle rule for orphaned uploads.
-6. **Funding write path** — idempotency keys, a single transaction, audit rows, Stripe Checkout, and signed, idempotent webhooks are in place. Before moving real money at scale: a settlement queue and double-entry ledger (see [docs/API-KEYS.md](docs/API-KEYS.md)).
-7. **Read models** — materialize “trending” and category feeds; compute totals from the ledger into a `startup_stats` table or cache rather than scanning `funding` on every request.
-8. **Observability** — structured JSON logs, request ids, readiness checks, and audit events already ship. Add OpenTelemetry traces, RED/USE metrics, error tracking, and alerting on auth failures, funding spikes, and p95 latency.
-9. **Operations** — infrastructure as code, blue/green deploys, automated backups and point-in-time recovery, multi-AZ Postgres, CDN edge caching, and a documented DR runbook.
+1. **Read scaling** — add read replicas and cache public startup discovery and profile reads.
+2. **Search and pagination** — add cursor pagination and a dedicated search index as discovery volume grows.
+3. **Operations** — add automated point-in-time recovery checks, deployment rollback drills, and a documented disaster-recovery runbook.
+4. **Payments ledger** — before settling real money at scale, add a settlement queue and double-entry ledger. Current funding records are platform commitments, not a transfer of money.
+5. **Observability** — add distributed tracing and operational alerts alongside the existing structured logs, request ids, audit trail, and readiness probes.
 
 ---
 
@@ -291,7 +296,7 @@ The repository runs on a single Node process with SQLite so it is easy to start 
 
 ```bash
 npm run build   # frontend + server type-check, production bundle
-npm test        # 24 integration/unit tests against a throwaway database
+npm test        # 76 unit/integration tests against isolated test data
 npm run lint
 ```
 
@@ -308,5 +313,5 @@ refusal, and the shared 404 envelope.
 ## Notes
 
 - The supplied Apprise screenshot and copy deck are used as the visual source of truth; branding, copy where practical, and the product story are adapted for Ellipse.
-- Uploaded files and the SQLite database are gitignored and recreated automatically.
+- Local uploads and SQLite data are gitignored; production PostgreSQL data is managed outside the repository.
 - This is a functional product demo; funding commitments are recorded in the platform and do not move real money. Real payments require the provider keys and ledger work described in [docs/API-KEYS.md](docs/API-KEYS.md).
