@@ -15,6 +15,10 @@
     {
       "source": "/api/:path*",
       "destination": "https://ellipse-io.onrender.com/api/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
