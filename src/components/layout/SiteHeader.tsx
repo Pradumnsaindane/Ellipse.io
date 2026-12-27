@@ -291,7 +291,7 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
         </div>
       </div>
 
-      {user && !user.emailVerified && !demoMode ? (
+      {user && emailVerificationRequired && !user.emailVerified && !demoMode ? (
         <div
           className={cn(
             variant === 'app'
@@ -308,9 +308,7 @@ export function SiteHeader({ variant = 'landing' }: { variant?: 'landing' | 'app
           >
             <MailWarning className="size-3.5 text-amber-700" aria-hidden="true" />
             <span className="text-amber-900">
-              {emailVerificationRequired
-                ? 'Verify your email to publish startups, fund founders, and request help.'
-                : 'Please verify your email when you can — check your inbox or spam folder.'}
+              Verify your email to publish startups, fund founders, and request help.
             </span>
             <button
               type="button"
