@@ -52,15 +52,72 @@ Local development and tests use SQLite by default. Setting `DATABASE_URL` select
 This is the production behavior and the recommended setting.
 
 For local demos, set `DEMO_MODE=true`. Every visitor is then automatically
-signed in as **Pradumn Saindane**, so `/dashboard`, `/publish`, funding, and help
-requests work without a login. `/login` and `/signup` redirect to the dashboard,
-and the header shows a “Demo account” label instead of sign-out. With demo mode
-on and an empty database, demo data is seeded automatically.
+signed in as the account selected by `DEMO_USER_EMAIL` (the local seeded founder
+by default), so `/dashboard`, `/publish`, funding, and help requests work
+without a login. `/login` and `/signup` redirect to the dashboard, and the
+header shows a “Demo account” label instead of sign-out. All visitors share this
+account and its changes. With demo mode on and an empty database, sample data is
+seeded automatically.
 
 `NODE_ENV=production` **refuses to start** when `DEMO_MODE=true` or
 `SEED_DEMO_DATA=true`. Both create shared or known-password accounts, so a real
 deployment must use per-user sign-in. Demo mode is a local-only convenience, not
 authentication.
+
+### Walk through the application
+
+1. Open `http://localhost:5173`. On a new local database, the API creates the
+   SQLite schema and seeds sample startups and founders.
+2. Browse `/explore`, filter by category or stage, and open a startup profile
+   such as `/startups/nimbus`. Profiles show the company story, goal, funding
+   progress, and help activity.
+3. Create a separate founder account at `/signup`, then publish a startup from
+   `/publish`. The five-step form saves a draft or publishes the profile; owners
+   can later edit it from their dashboard.
+4. Create or use a second account as an investor. Open someone else’s startup
+   and submit **Fund this startup** or **Request help**. Owners cannot fund
+   their own startup. In the default `PAYMENTS_PROVIDER=manual` mode, a funding
+   entry records a platform commitment; it does not charge a card or move money.
+5. Open `/dashboard` to see startup stats, analytics, investments, funding
+   activity, and help requests. Use `?tab=analytics` or the dashboard tabs to
+   inspect the reporting views.
+
+Email verification is required by default. For local development without a
+Resend key, verification and password-reset messages are written to the API
+terminal as development previews; open the link shown there. Turnstile checks
+are inactive locally unless `TURNSTILE_SECRET_KEY` is configured. These local
+shortcuts do not disable production security checks.
+
+### How a request moves through the system
+
+```mermaid
+flowchart LR
+  Browser[React app] -->|same-origin /api request| API[Express API]
+  API --> Guard[Origin, rate-limit, auth and input checks]
+  Guard --> Route[Route handler]
+  Route --> Service[Domain service]
+  Service --> DB{Async database layer}
+  DB -->|DATABASE_URL set or production| PG[(PostgreSQL)]
+  DB -->|local development or tests| SQLite[(SQLite)]
+  Service -->|after commit| Outbox[Notification outbox worker]
+  Outbox --> Email[Resend, when configured]
+  API --> Storage[Private Supabase Storage or local uploads]
+```
+
+- React calls the Express API through the Vite `/api` proxy in development.
+  The server checks the request origin, rate limits, session, and Zod schema
+  before calling a route’s service.
+- The shared async database interface selects PostgreSQL for production and
+  SQLite for local development/tests. Funding writes use one transaction for
+  the commitment and startup total; idempotency keys make safe retries return
+  the original result.
+- Email is queued in `notification_outbox` as part of a database write and
+  delivered after commit. Provider failures retry through the background
+  worker for up to five attempts, so a mail outage does not roll back a
+  successful product action.
+- Uploads are checked by MIME type and file signature before they are stored.
+  Configure all three Supabase variables to use a private bucket; otherwise
+  local development writes to `UPLOAD_DIR`.
 
 ### Scripts
 
@@ -104,7 +161,8 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `TRUST_PROXY` | `0` | Hop count; set `1` behind exactly one trusted proxy |
 | `SEED_DEMO_DATA` | `true` in dev, `false` in prod | Production refuses `true` |
 | `DEMO_MODE` | `false` | Local-only auto sign-in as the demo founder; refused in production |
-| `DEMO_USER_EMAIL` | `jay@ellipse.dev` | Account used by demo mode |
+| `DEMO_USER_EMAIL` | local seeded founder | Account used by local demo mode |
+| `EMAIL_VERIFICATION_REQUIRED` | `true` | Keep required for production; disabling it lets unverified users publish, fund, and request help |
 | `RESEND_API_KEY` | — | Enables real transactional email; otherwise emails are logged |
 | `SUPABASE_URL` / `SUPABASE_SECRET_KEY` / `SUPABASE_STORAGE_BUCKET` | — | Switches uploads from local disk to Supabase Storage (private bucket) |
 | `PAYMENTS_PROVIDER` | `manual` | `stripe` enables hosted Checkout, settled by signed webhooks |
@@ -112,6 +170,12 @@ Everything is read through `server/config.ts` and validated with Zod. Copy `.env
 | `TURNSTILE_SECRET_KEY` / `VITE_TURNSTILE_SITE_KEY` | — | CAPTCHA on auth, funding, and help forms |
 
 `APP_ORIGIN` and `DATABASE_URL` are required when `NODE_ENV=production`, so the deployed API has a defined origin policy and cannot silently switch to SQLite.
+
+For a planned SQLite import, set `SQLITE_SOURCE_PATH` to the source file and
+`DATABASE_URL` to the PostgreSQL destination, then run
+`node scripts/migrate-sqlite-to-postgres.mjs`. The script applies additive
+schema migrations, checks that every destination table is empty, and aborts if
+it finds existing rows. It does not overwrite populated PostgreSQL data.
 
 ### Third-party keys
 
