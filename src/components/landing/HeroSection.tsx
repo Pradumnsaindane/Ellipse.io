@@ -348,7 +348,7 @@ export function HeroSection() {
               className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3.5 py-1.5 text-[11px] font-semibold text-ink shadow-[0_1px_0_rgba(9,9,11,0.04)] transition-colors hover:border-zinc-300"
             >
               <Sparkles className="size-3 text-brand" />
-              New on Ellipse
+              New Release
               <ArrowUpRight className="size-3 text-subtle" />
             </Link>
           </motion.div>

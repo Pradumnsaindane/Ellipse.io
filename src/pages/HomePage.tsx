@@ -10,6 +10,7 @@ import { LatestUpdatesSection } from '@/components/landing/LatestUpdatesSection'
 import { PricingSection } from '@/components/landing/PricingSection'
 import { SmartToolsSection } from '@/components/landing/SmartToolsSection'
 import { TestimonialsSection } from '@/components/landing/TestimonialsSection'
+import { TrustStripSection } from '@/components/landing/TrustStripSection'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { SiteHeader } from '@/components/layout/SiteHeader'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -22,12 +23,13 @@ export default function HomePage() {
       <SiteHeader />
       <main>
         <HeroSection />
+        <TrustStripSection />
         <BentoSection />
         <FeatureStories />
-        <EcosystemSection />
         <CredibilitySection />
         <CarouselSection />
         <SmartToolsSection />
+        <EcosystemSection />
         <PricingSection />
         <FaqSection />
         <TestimonialsSection />
