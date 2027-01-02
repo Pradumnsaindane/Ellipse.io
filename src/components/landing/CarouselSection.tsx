@@ -96,15 +96,15 @@ export function CarouselSection() {
           onScroll={handleScroll}
           className="no-scrollbar flex snap-x snap-mandatory gap-5 overflow-x-auto scroll-smooth pb-2"
           style={{
-            paddingLeft: 'max(20px, calc((100vw - min(86vw, 780px)) / 2))',
-            paddingRight: 'max(20px, calc((100vw - min(86vw, 780px)) / 2))',
+            paddingLeft: 'max(16px, calc((100vw - min(82vw, 780px)) / 2))',
+            paddingRight: 'max(16px, calc((100vw - min(82vw, 780px)) / 2))',
           }}
           aria-label="Product media carousel"
         >
           {slides.map((slide, index) => (
             <div
               key={index}
-              className="relative aspect-[16/10] w-[86vw] shrink-0 snap-center overflow-hidden rounded-[24px] bg-[#f4f4f5] shadow-[0_24px_60px_-40px_rgba(9,9,11,0.4)] sm:aspect-[780/455] sm:w-[min(68vw,780px)]"
+              className="relative aspect-[16/10] w-[calc(100vw-32px)] shrink-0 snap-center overflow-hidden rounded-[20px] bg-[#f4f4f5] shadow-[0_24px_60px_-40px_rgba(9,9,11,0.4)] sm:aspect-[780/455] sm:w-[min(82vw,780px)] sm:rounded-[24px]"
             >
               <img
                 src={slide.src}
