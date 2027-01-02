@@ -175,13 +175,13 @@ export function BentoSection() {
               </span>
             </div>
 
-            <div className="relative mt-7 w-full flex-1 overflow-hidden">
+            <div className="relative mt-5 w-full overflow-hidden sm:mt-7 lg:flex-1">
               <motion.div
                 whileHover={reduced ? undefined : { y: -6 }}
                 transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                className="mx-auto w-[86%] max-w-[270px] overflow-hidden rounded-t-[28px] border-[5px] border-b-0 border-zinc-900 bg-white shadow-2xl"
+                className="mx-auto w-[82%] max-w-[240px] overflow-hidden rounded-t-[24px] border-[5px] border-b-0 border-zinc-900 bg-white shadow-2xl sm:w-[86%] sm:max-w-[270px] sm:rounded-t-[28px]"
               >
-                <div className="relative h-36 overflow-hidden bg-zinc-900">
+                <div className="relative h-28 overflow-hidden bg-zinc-900 sm:h-36">
                   <img
                     src={verifyPhoto}
                     alt="Founder verification on Ellipse"
