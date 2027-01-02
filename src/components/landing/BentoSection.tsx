@@ -48,10 +48,26 @@ function Card({ children, className = '' }: { children: React.ReactNode; classNa
   )
 }
 
-function FeatureIcon({ icon: Icon }: { icon: LucideIcon }) {
+function FeatureIcon({
+  icon: Icon,
+  responsive = false,
+}: {
+  icon: LucideIcon
+  responsive?: boolean
+}) {
   return (
-    <span className="grid size-11 place-items-center rounded-[13px] border border-line bg-white text-ink shadow-[0_2px_10px_-6px_rgba(9,9,11,0.25)]">
-      <Icon className="size-[18px]" strokeWidth={1.7} aria-hidden="true" />
+    <span
+      className={`grid place-items-center border border-line bg-white text-ink shadow-[0_2px_10px_-6px_rgba(9,9,11,0.25)] transition-[width,height,border-radius] duration-300 ${
+        responsive
+          ? 'size-[clamp(2.5rem,4vw,3rem)] rounded-[clamp(12px,1.2vw,16px)]'
+          : 'size-11 rounded-[13px]'
+      }`}
+    >
+      <Icon
+        className={responsive ? 'size-[clamp(1rem,1.7vw,1.25rem)]' : 'size-[18px]'}
+        strokeWidth={1.7}
+        aria-hidden="true"
+      />
     </span>
   )
 }
@@ -149,7 +165,7 @@ export function BentoSection() {
               Popular
             </span>
             <div className="mt-3 flex flex-col items-center">
-              <FeatureIcon icon={MonitorSmartphone} />
+              <FeatureIcon icon={MonitorSmartphone} responsive />
               <h3 className="mt-5 text-lg font-semibold">Founder Workspace</h3>
               <p className="mt-2 max-w-[260px] text-[13px] leading-relaxed text-muted">
                 Verified founder accounts, private drafts, and secure workspace publishing controls.
