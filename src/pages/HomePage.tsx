@@ -22,9 +22,9 @@ export default function HomePage() {
       <SiteHeader />
       <main>
         <HeroSection />
-        <EcosystemSection />
         <BentoSection />
         <FeatureStories />
+        <EcosystemSection />
         <CredibilitySection />
         <CarouselSection />
         <SmartToolsSection />

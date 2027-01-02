@@ -1,7 +1,6 @@
 import {
   ArrowRight,
   ArrowUpRight,
-  BadgeCheck,
   Check,
   Compass,
   LockKeyhole,
@@ -349,19 +348,19 @@ export function HeroSection() {
               className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3.5 py-1.5 text-[11px] font-semibold text-ink shadow-[0_1px_0_rgba(9,9,11,0.04)] transition-colors hover:border-zinc-300"
             >
               <Sparkles className="size-3 text-brand" />
-              The Ellipse Startup Ecosystem
+              New on Ellipse
               <ArrowUpRight className="size-3 text-subtle" />
             </Link>
           </motion.div>
 
-          <h1 className="mt-6 text-balance text-[42px] font-semibold leading-[1.04] tracking-[-0.045em] sm:text-[58px] lg:text-[64px]">
+          <h1 className="mt-6 text-balance text-[clamp(2.25rem,5.1vw,3.65rem)] font-semibold leading-[1.04] tracking-[-0.05em]">
             <motion.span
               className="block"
               initial={reduced ? false : { opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
             >
-              Publish Startups Quickly
+              Build Your Startup Quickly
             </motion.span>
             <motion.span
               className="block"
@@ -369,7 +368,7 @@ export function HeroSection() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
             >
-              And Build Real Momentum
+              And Without The Busywork
             </motion.span>
           </h1>
 
@@ -377,10 +376,10 @@ export function HeroSection() {
             initial={reduced ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-5 max-w-[560px] text-pretty text-[15px] leading-[1.75] text-muted sm:text-[17px]"
+            className="mt-5 max-w-[520px] text-pretty text-[15px] leading-[1.75] text-muted sm:text-[17px]"
           >
-            Manage everything from your startup story to investor commitments and growth analytics in
-            one clean workspace. Stay visible, backed, and on schedule.
+            Keep your startup profile, investor conversations, funding round, and growth signals in
+            one clear workspace. Stay focused, visible, and ready for what&rsquo;s next.
           </motion.p>
 
           <motion.div
@@ -409,15 +408,6 @@ export function HeroSection() {
             </Link>
           </motion.div>
 
-          <motion.p
-            initial={reduced ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.6, delay: 0.34 }}
-            className="mt-5 inline-flex items-center gap-1.5 text-[10.5px] font-medium text-subtle"
-          >
-            <BadgeCheck className="size-3.5 text-brand" />
-            Verified founders · Real funding rounds · Interactive workspace
-          </motion.p>
         </div>
       </div>
 
@@ -448,13 +438,13 @@ export function HeroSection() {
                     ? {
                         x: `${offset * 105}%`,
                         scale: isCenter ? 1 : absOffset === 1 ? 0.88 : 0.76,
-                        opacity: isCenter ? 1 : absOffset === 1 ? 0.96 : 0.82,
+                        opacity: isCenter ? 1 : absOffset === 1 ? 0.7 : 0.38,
                       }
                     : {
                         x: `${offset * 106}%`,
                         y: isCenter ? 0 : absOffset === 1 ? 36 : 74,
                         scale: isCenter ? 1 : absOffset === 1 ? 0.88 : 0.76,
-                        opacity: isCenter ? 1 : absOffset === 1 ? 0.96 : 0.82,
+                        opacity: isCenter ? 1 : absOffset === 1 ? 0.7 : 0.38,
                       }
                 }
                 transition={{ type: 'spring', stiffness: 260, damping: 28 }}
